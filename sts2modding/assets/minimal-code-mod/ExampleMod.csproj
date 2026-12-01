@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checked against STS2 v0.111.0. Match the target runtime before reuse. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <AssemblyName>ExampleMod</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <Target Name="CheckGameReferences" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(Sts2DataDir)' == '' Or !Exists('$(Sts2DataDir)/sts2.dll')"
+           Text="Pass -p:Sts2DataDir=the actual game data directory containing sts2.dll." />
+    <Error Condition="!Exists('$(Sts2DataDir)/0Harmony.dll')"
+           Text="The target game data directory must contain 0Harmony.dll." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="sts2">
+      <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <None Update="ExampleMod.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

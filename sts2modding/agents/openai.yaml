@@ -1,0 +1,4 @@
+interface:
+  display_name: "STS2 Modding · 起步"
+  short_description: "STS2 模组开发起步指南；不建议已有成熟架构的复杂模组使用"
+  default_prompt: "使用 $sts2modding，帮助我从零开始搭建 STS2 模组开发环境并完成最小可运行模组。"

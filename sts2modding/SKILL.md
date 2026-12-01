@@ -1,0 +1,60 @@
+---
+name: sts2modding
+description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技能，涵盖环境搭建、最小可运行模组、角色原型和按需查阅的构建与工坊流程。维护、调试或迁移成熟模组时，优先使用项目自身的架构和流程。
+---
+
+# STS2 Modding 起步指南
+
+帮助初次接触 STS2 modding 的 agent 或开发者，从环境准备走到第一个能被游戏加载并验证的模组。使用目标安装的代码与资源确认 API，不把某个项目的目录、脚本、库或习惯当成游戏标准。
+
+## 适用范围
+
+- 新建模组或角色原型时，按下面的路线建立可运行基线，再按任务查阅专项参考。
+- 接手成熟项目时，先读项目的 `AGENTS.md`、文档、构建与测试入口。按需查本技能的相关参考，沿用项目的开发流程。
+
+## 先建立可验证的基线
+
+1. 确认工作目录、相关工程说明、目标 Steam 分支、`release_info.json`、`sts2.dll` 来源和运行时依赖。已有相同版本的反编译/解包缓存时直接复用。新机器先读 [环境与路径](references/environment.md)，运行只读的 `scripts/discover_sts2.py`。
+2. 按任务选资料。修一个补丁时，从相关类型、调用点和当前日志开始，按缺少的证据补取反编译结果。
+3. 找目标版本中最接近的原版实现，连同调用者、相关 Cmd、模型与资源路径一起看。需要源码/素材时读 [GDRE 与 ILSpy](references/reverse-engineering.md)。网上示例的签名必须与本地 DLL 核对。
+4. 新建工程选择 [开发与构建](references/development.md) 中的合适路线；已有早期原型则沿用其构建/部署入口，先确认它会写到哪里。完成一条可见的最小功能链，再扩展功能。
+5. 编译、资源打包、部署、启动与行为验证分别记录结果。用 `scripts/check_package.py` 检查包和部署副本；用启动日志确认真正加载了该副本。编译通过、mod 列表中出现、功能验证通过是三个不同结论。
+
+## 按任务读取
+
+| 当前工作 | 参考 |
+| --- | --- |
+| 找安装、模组、存档、日志、版本与工具 | [environment.md](references/environment.md) |
+| 反编译、资源恢复、建立原版代码检索路线 | [reverse-engineering.md](references/reverse-engineering.md) |
+| 新建模组、manifest、模型/卡池、Harmony、文本、构建部署 | [development.md](references/development.md) |
+| 卡图替换、新卡资源、PCK、atlas、原始 PNG、缓存 | [resources.md](references/resources.md) |
+| 角色原型、选人与图鉴注册、Epoch 与结局、Spine 接入 | [characters.md](references/characters.md) |
+| 完整角色的机制、卡池、卡面文案、美术、验证与发布 | [角色模组设计与制作手册](references/character-manual.md) |
+| 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
+| 卡牌分类、扩充或替换卡池、打击标签、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
+| 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
+| 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
+| 触发与承伤、随机数、联机、存读档与复制 | [state-and-multiplayer.md](references/state-and-multiplayer.md) |
+| 准备或更新创意工坊条目、判断提交与审核状态 | [workshop.md](references/workshop.md) |
+| 选择参考库、教程和示例工程 | [sources-and-libraries.md](references/sources-and-libraries.md) |
+| 按症状快速定位 | [faq.md](references/faq.md) |
+
+## 高价值约束
+
+- **角色先做一场能说明机制的战斗。** 用一句话写出玩家的决定，让起始牌或遗物在首战体现它。跑到第一次奖励再扩池，卡面从同版本原版近例找句式。
+- **版本有出处。** 基础开发示例以 `v0.111.0` 为历史基线，角色与迁移案例另标明 `v0.113.1` 或 `v0.114.0`。实现前核对目标游戏和依赖版本，以及编译和启动实际使用的游戏文件。需要确认文件一致时比较哈希。
+- **使用真实 API。** STS2 是 Godot/C#，不是 STS1 的 Java/ModTheSpire。`CardModel`、`DynamicVar`、`PlayerChoiceContext`、游戏 `*Cmd` 才是这里的出发点。不要把旧笔记中的 `Game.Cards`、`CardRegistry.Register` 或伪 `OnUse` 示例当作已验证接口。
+- **尊重初始化与实例生命周期。** 注册必须赶在相关模型缓存/序列化映射建立之前。不要为日志而提前枚举全库。运行中生成卡牌使用游戏的 scope/命令，不直接修改 canonical 模型；复制、预览、存档、联机要各自确认。
+- **区分磁盘与虚拟路径。** 磁盘 `mods/MyMod/MyMod.pck` 不意味着包内资源在 `res://mods/MyMod/`。从代码请求的路径反查 PCK 条目、导入映射及实际资源类型。
+- **依赖按需求选择。** 原生加载器即可加载模组；BaseLib、RitsuLib、公共化工具都是可选方案。采用某个库时同时核对编译依赖、运行时 manifest 和实际加载版本。
+- **验证真实进程。** 重启后确认实际加载的 DLL、PCK 和模组 ID。替换已经挂载且内容变化的 PCK 时，等游戏进程退出再更新。详见[构建与部署](references/development.md#构建到真正生效)。
+- **工坊提交与审核分别记录。** 当前 STS2 工坊新条目和更新可能进入后台审核。常规上传以工具返回和目标 ID 验收。需要查看待审状态时，只使用已登录且有权管理该条目的模组作者账号，详见[工坊验收流程](references/workshop.md#提交与审核的验收)。
+- **行动范围跟随请求。** 开发指南不自动授权发布到工坊、修改用户进度或终止其正在玩的进程。已有明确部署/上传授权时，在对应范围完成准备和执行，不重复索要同一授权。调试报告要说明实测范围与尚未运行的场景。
+
+## 附带工具与样例
+
+- `scripts/discover_sts2.py`：Python 3.10+ 标准库，只读发现 Steam 库、游戏版本、程序集、PCK 头、模组、存档目录和日志文件；不会启动游戏或读取存档正文。
+- `scripts/check_package.py`：静态检查产物命名、manifest、缺失文件、重复 ID、PCK 基础头、Workshop 工作区；可按 SHA-256 对比部署副本。不能替代 Godot 资源加载和游戏内测试。
+- [assets/minimal-code-mod](assets/minimal-code-mod)：可编译的原生加载器最小代码入口，不依赖 BaseLib，不自动部署。只用于验证代码加载；新增内容应选当前兼容的内容/角色模板。
+
+维护本 skill 时，把新发现写入最相关的参考，并标明版本、证据和适用条件。修正已证实的误导点，避免每次失败都增加一条普遍禁令。
