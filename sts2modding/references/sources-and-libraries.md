@@ -40,7 +40,7 @@ RitsuLib 文档入口见其 README 链接的 [getting started](https://sts2-rits
 
 社区模组的界面、卡池、艺术和兼容案例集中在[手册的第三方来源与鸣谢](character-manual.md#第三方案例来源与鸣谢)。教学正文默认用匿名卡牌片段。补录样本时保留原发链接、作者及能区分版本的证据。
 
-一代讽刺模组有助于做单卡反向审查。核对本地化和动作链，提取可在二代验证的设计风险。 [《天才作家》匿名反例](character-manual.md#用讽刺牌做反向审查)
+一代《天才作家》的牌效取自本地 JAR，创作意图见手册末尾的工坊历史出处。反例配有可在二代复用的验证局面。 [匿名反例](character-manual.md#用讽刺牌做反向审查)
 
 - **崩坠（Downfall，二代）。** 普通版图鉴适合比较卡池结构与资源循环。工坊有玩家反馈多个角色偏弱，尤其是前期过渡。数值基线用目标版本的原版同类牌和试玩结果。查角色接入、模型注册、获取入口和结算时，读对应版本源码。 [崩坠图鉴（普通版）](https://mewcodex.github.io/DownfallConpendium2/?lang=zh&catfall=0) · [崩坠上游源码](https://github.com/lamali292/Downfall) · [手册的调研与参考](character-manual.md#2-调研与参考)
 - [WatcherMod](https://github.com/lamali292/WatcherMod)：角色、姿态、视觉和移植的例子。先看目标分支/版本，端口特有的适配不自动推广。
