@@ -29,7 +29,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 新建模组、manifest、模型/卡池、Harmony、文本、构建部署 | [development.md](references/development.md) |
 | 卡图替换、新卡资源、PCK、atlas、缓存、实机卡表导出 | [resources.md](references/resources.md) |
 | 角色原型、选人与图鉴注册、Epoch 与结局、Spine 接入 | [characters.md](references/characters.md) |
-| 完整角色的机制、卡池、卡面文案、美术、验证与发布 | [角色模组设计与制作手册](references/character-manual.md) |
+| 角色机制、[单卡设计](references/character-manual.md#从出牌决定设计独特的牌)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
