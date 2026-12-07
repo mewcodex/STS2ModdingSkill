@@ -31,7 +31,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 角色原型、选人与图鉴注册、Epoch 与结局、Spine 接入 | [characters.md](references/characters.md) |
 | 完整角色的机制、卡池、卡面文案、美术、验证与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
-| 卡牌分类、扩充或替换卡池、打击标签、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
+| 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
 | 回合与选牌时点、承伤、随机数、联机恢复与复制 | [state-and-multiplayer.md](references/state-and-multiplayer.md) |
