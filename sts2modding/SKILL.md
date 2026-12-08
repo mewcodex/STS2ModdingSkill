@@ -26,9 +26,11 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | --- | --- |
 | 找安装、模组、存档、日志、版本与工具 | [environment.md](references/environment.md) |
 | 反编译、资源恢复、建立原版代码检索路线 | [reverse-engineering.md](references/reverse-engineering.md) |
-| 新建模组、manifest、模型/卡池、Harmony、文本、构建部署 | [development.md](references/development.md) |
-| 卡图替换、新卡资源、PCK、atlas、缓存、实机卡表导出 | [resources.md](references/resources.md) |
-| 角色原型、选人与图鉴注册、Epoch 与结局、Spine 接入 | [characters.md](references/characters.md) |
+| 新建模组、manifest、模型注册、Harmony、构建部署 | [development.md](references/development.md) |
+| 引用关键词、悬停、升级着色与条件高亮 | [本地化与卡面显示](references/development.md#引用关键词与卡面高亮) |
+| 卡图、PCK、atlas、缓存、音效与动效 | [resources.md](references/resources.md) |
+| 角色原型、选人与图鉴、Epoch 与结局、Spine 与充能球挂点 | [characters.md](references/characters.md) |
+| 跨代移植、源码与原文冲突、代表样本 | [手册的移植与重制](references/character-manual.md#移植与重制的规则基线) |
 | 角色机制、[单卡设计](references/character-manual.md#从出牌决定设计独特的牌)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
@@ -42,12 +44,12 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 ## 高价值约束
 
 - **角色先做一场能说明机制的战斗。** 用一句话写出玩家的决定，让起始牌或遗物在首战体现它。跑到第一次奖励再扩池，卡面从同版本原版近例找句式。
-- **版本有出处。** 基础开发示例以 `v0.111.0` 为历史基线，角色与迁移案例另标明 `v0.113.1` 或 `v0.114.0`。实现前核对目标游戏和依赖版本，以及编译和启动实际使用的游戏文件。需要确认文件一致时比较哈希。
+- **版本有出处。** 示例中的版本是各自的验证基线。实现前核对目标游戏和依赖版本，以及编译和启动实际使用的游戏文件。
 - **使用真实 API。** STS2 是 Godot/C#，不是 STS1 的 Java/ModTheSpire。`CardModel`、`DynamicVar`、`PlayerChoiceContext`、游戏 `*Cmd` 才是这里的出发点。不要把旧笔记中的 `Game.Cards`、`CardRegistry.Register` 或伪 `OnUse` 示例当作已验证接口。
 - **尊重初始化与实例生命周期。** 注册必须赶在相关模型缓存/序列化映射建立之前。不要为日志而提前枚举全库。运行中生成卡牌使用游戏的 scope/命令，不直接修改 canonical 模型；复制、预览、存档、联机要各自确认。
 - **区分磁盘与虚拟路径。** 磁盘 `mods/MyMod/MyMod.pck` 不意味着包内资源在 `res://mods/MyMod/`。从代码请求的路径反查 PCK 条目、导入映射及实际资源类型。
 - **依赖按需求选择。** 原生加载器即可加载模组；BaseLib、RitsuLib、公共化工具都是可选方案。采用某个库时同时核对编译依赖、运行时 manifest 和实际加载版本。
-- **验证真实进程。** 重启后确认实际加载的 DLL、PCK 和模组 ID。替换已经挂载且内容变化的 PCK 时，等游戏进程退出再更新。详见[构建与部署](references/development.md#构建到真正生效)。
+- **确认实际加载。** 磁盘产物更新与进程加载分别验收。用新进程确认 DLL、PCK 和模组 ID。详见[构建与部署](references/development.md#构建到真正生效)。
 - **工坊提交与审核分别记录。** 当前 STS2 工坊新条目和更新可能进入后台审核。常规上传以工具返回和目标 ID 验收。需要查看待审状态时，只使用已登录且有权管理该条目的模组作者账号，详见[工坊验收流程](references/workshop.md#提交与审核的验收)。
 - **行动范围跟随请求。** 开发指南不自动授权发布到工坊、修改用户进度或终止其正在玩的进程。已有明确部署/上传授权时，在对应范围完成准备和执行，不重复索要同一授权。调试报告要说明实测范围与尚未运行的场景。
 
