@@ -12,6 +12,8 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 - 新建模组或角色原型时，按下面的路线建立可运行基线，再按任务查阅专项参考。
 - 接手成熟项目时，先读项目的 `AGENTS.md`、文档、构建与测试入口。按需查本技能的相关参考，沿用项目的开发流程。
 
+移植模组或把完整设计稿做成实装时，开工先盘点专属界面、被改写的原版入口和规则例外。比对来源版本的实装、文本和依赖，或从设计稿找出缺少交互定义的地方。先确认预期行为和实现路径，让最小原型覆盖关键差异，再估算完整卡池和资源的制作量。详见[开工前确认模组的特殊性](references/character-manual.md#开工前确认模组的特殊性)。
+
 ## 先建立可验证的基线
 
 1. 确认工作目录、相关工程说明、目标 Steam 分支、`release_info.json`、`sts2.dll` 来源和运行时依赖。已有相同版本的反编译/解包缓存时直接复用。新机器先读 [环境与路径](references/environment.md)，运行只读的 `scripts/discover_sts2.py`。
@@ -30,7 +32,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 引用关键词、悬停、升级着色与条件高亮 | [本地化与卡面显示](references/development.md#引用关键词与卡面高亮) |
 | 卡图、PCK、atlas、缓存、音效与动效 | [resources.md](references/resources.md) |
 | 角色原型、选人与图鉴、Epoch 与结局、Spine 与充能球挂点 | [characters.md](references/characters.md) |
-| 跨代移植、源码与原文冲突、代表样本 | [手册的移植与重制](references/character-manual.md#移植与重制的规则基线) |
+| 移植或实现完整设计稿、专属 UI、原文与实装冲突 | [手册的开工检查](references/character-manual.md#开工前确认模组的特殊性) |
 | 角色机制、[单卡设计](references/character-manual.md#从出牌决定设计独特的牌)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
