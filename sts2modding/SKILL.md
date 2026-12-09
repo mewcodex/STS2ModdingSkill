@@ -33,7 +33,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 卡图、PCK、atlas、缓存、音效与动效 | [resources.md](references/resources.md) |
 | 角色原型、选人与图鉴、Epoch 与结局、Spine 与充能球挂点 | [characters.md](references/characters.md) |
 | 移植或实现完整设计稿、专属 UI、原文与实装冲突 | [手册的开工检查](references/character-manual.md#开工前确认模组的特殊性) |
-| 角色机制、[单卡设计](references/character-manual.md#从出牌决定设计独特的牌)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
+| 角色机制、[单卡设计](references/character-manual.md#先定单卡职责)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
@@ -45,7 +45,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 
 ## 高价值约束
 
-- **角色先做一场能说明机制的战斗。** 用一句话写出玩家的决定，让起始牌或遗物在首战体现它。跑到第一次奖励再扩池，卡面从同版本原版近例找句式。
+- **角色先做一场能说明机制的战斗。** 用一句话写清角色的玩法，让起始牌或遗物在首战展示机制如何运作。跑到第一次奖励再扩池，卡面从同版本原版近例找句式。
 - **版本有出处。** 示例中的版本是各自的验证基线。实现前核对目标游戏和依赖版本，以及编译和启动实际使用的游戏文件。
 - **使用真实 API。** STS2 是 Godot/C#，不是 STS1 的 Java/ModTheSpire。`CardModel`、`DynamicVar`、`PlayerChoiceContext`、游戏 `*Cmd` 才是这里的出发点。不要把旧笔记中的 `Game.Cards`、`CardRegistry.Register` 或伪 `OnUse` 示例当作已验证接口。
 - **尊重初始化与实例生命周期。** 注册必须赶在相关模型缓存/序列化映射建立之前。不要为日志而提前枚举全库。运行中生成卡牌使用游戏的 scope/命令，不直接修改 canonical 模型；复制、预览、存档、联机要各自确认。
