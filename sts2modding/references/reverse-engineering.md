@@ -19,7 +19,7 @@ $Ilspy = '<ilspycmd.exe 的完整路径>'
 $SourceOut = '<反编译输出目录>'
 
 & $Ilspy --version
-& $Ilspy -t MegaCrit.Sts2.Core.Models.Cards.StrikeIronclad -r $DataDir $Dll
+& $Ilspy -t MegaCrit.Sts2.Core.Models.CardModel -r $DataDir $Dll
 & $Ilspy -l c $Dll
 # 只有需要全库检索、且 SourceOut 是新/专用目录时执行：
 & $Ilspy -p -o $SourceOut -r $DataDir $Dll
@@ -60,7 +60,7 @@ Windows GUI 子系统 exe 有时不把输出送回当前终端；用 console 版
 | 需求 | 从哪里开始 | 接着追哪里 |
 | --- | --- | --- |
 | 中文名称不知道对应类 | `localization/zhs/cards.json` 等，找到 `ENTRY.title` | eng 同 key → `Models.Cards` 的类型 / `ModelId.Entry` |
-| 伤害/格挡/抽牌 | `StrikeIronclad`、`DefendIronclad` 和最相近原版牌 | `Commands` 下 DamageCmd、CreatureCmd、CardPileCmd；ValueProp 和调用上下文 |
+| 伤害/格挡/抽牌 | 同版的基础攻击、基础防御和最相近的原版牌 | `Commands` 下 DamageCmd、CreatureCmd、CardPileCmd；ValueProp 和调用上下文 |
 | 触发型遗物/能力 | 相似 RelicModel / PowerModel | AbstractModel 的 hook → hook dispatcher，确认触发范围与次数 |
 | 注册/生成/卡池 | `ModelDb`、`CardPoolModel`、角色 StartingDeck | 库的注册实现、奖励/商店/变换各自的候选构造 |
 | 加载失败 | `Core.Modding.ModManager/ModManifest` | 扫描、去重、依赖排序、DLL/PCK、initializer、模型初始化时序 |

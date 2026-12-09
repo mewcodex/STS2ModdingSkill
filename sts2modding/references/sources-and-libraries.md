@@ -55,7 +55,7 @@ RitsuLib 文档入口见其 README 链接的 [getting started](https://sts2-rits
 | 起步示例的历史基线 | `release_info.json` 为 v0.111.0 / 41cef1ea，DLL SHA-256 为 `0861bfa1df347538d932f22d580e75420f08082792eb914e53b4882764acdbe9` |
 | 角色手册的复验基线 | `release_info.json` 为 v0.114.0 / a7b9a9c0，DLL SHA-256 为 `ddceb87905b6096deb7be975922e24a53992453675df26df545b1c46b1826c5d`。用于六个原版角色的卡池、崩坠 v0.1.28 和定点战斗对照 |
 | 原版加载/路径 | `Core.Modding.ModManager/ModManifest/ModInitializerAttribute`、`Core.Saves.UserDataPathProvider` |
-| 模型/资源/调试 | `Models.CardModel/ModelDb/AbstractModel`、`Models.Cards.StrikeIronclad`、`Nodes.Combat.NCreatureVisuals`、ConsoleCommands |
+| 模型/资源/调试 | `Models.CardModel/ModelDb/AbstractModel`、`Models.Cards` 下同版的基础攻击、`Nodes.Combat.NCreatureVisuals`、ConsoleCommands |
 | [官方上传器](https://github.com/megacrit/sts2-mod-uploader/tree/d7b7e6b16c413d5a124f474f9e5104ef01f76ab1) | UploadCommand / ModConfig / template；确认省略字段、分支、依赖同步、预览与 mod_id 行为 |
 | [模板快照](https://github.com/Alchyr/ModTemplate-StS2/tree/55ca2c606e6c78dd39689a5cf979b243a49652e7) | 构建与 Publish targets、CharacterModTemplate、可选 quick packer |
 | [BaseLib 快照](https://github.com/Alchyr/BaseLib-StS2/tree/22757933ba10adc4322a628519a233a567507d87) | CustomCard/Character、NodeFactory、Pool、保存扩展；源码树 manifest 标为 v3.4.5，不推断所有用户都已安装此版 |
