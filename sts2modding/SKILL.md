@@ -30,6 +30,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 反编译、资源恢复、建立原版代码检索路线 | [reverse-engineering.md](references/reverse-engineering.md) |
 | 新建模组、manifest、模型注册、Harmony、构建部署 | [development.md](references/development.md) |
 | 引用关键词、悬停、升级着色与条件高亮 | [本地化与卡面显示](references/development.md#引用关键词与卡面高亮) |
+| 「能量」与「耗能」、增减费、回能的图标写法 | [能量与耗能的写法](references/character-manual.md#能量与耗能的写法) |
 | 卡图、PCK、atlas、缓存、音效与动效 | [resources.md](references/resources.md) |
 | 角色原型、选人与图鉴、Epoch 与结局、Spine 与充能球挂点 | [characters.md](references/characters.md) |
 | 移植或实现完整设计稿、专属 UI、原文与实装冲突 | [手册的开工检查](references/character-manual.md#开工前确认模组的特殊性) |
