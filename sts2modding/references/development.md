@@ -59,7 +59,7 @@ mods/
 
 使用 BaseLib 时例如 `"dependencies": [{"id":"BaseLib","min_version":"<实际需要的版本>"}]`，替换占位值后才能发布。早于 0.105 的 parser 可能只接受字符串数组；0.111 对旧数组会迁移并告警。`min_game_version` 不表达最大兼容版本，也不能阻止未来 ABI 破坏。
 
-加载器按 `manifest.id + .dll/.pck` 找文件。源码叫 `mod_manifest.json` 是一些工程的习惯，可以由构建脚本重命名；推荐发布成 `<id>.json` 并与 DLL/PCK 同目录。不要把工坊 workspace 的 `workshop.json` 当运行时 manifest，也不要把工坊数字 ID 填入运行时库依赖。
+加载器按 `manifest.id + .dll/.pck` 找主文件。115 起，额外文件按清单中列出的文件名加载。源码叫 `mod_manifest.json` 是一些工程的习惯，可以由构建脚本重命名；推荐发布成 `<id>.json` 并与 DLL/PCK 同目录。不要把工坊 workspace 的 `workshop.json` 当运行时 manifest，也不要把工坊数字 ID 填入运行时库依赖。
 
 证据：目标 `Core.Modding.ModManifest/ModDependency/ModManager`；[manifest 概览](https://github.com/Alchyr/ModTemplate-StS2/wiki/Modding-Basics#mod-manifest)。
 
@@ -129,14 +129,16 @@ res://<manifest.id>/localization/zhs/cards.json
 
 可切换版本或修改发放物时，沿实际来源解析候选的规则和描述。一个事件奖励的遗物可以有当前版本、悬停和历史预览三条读法。需要同步时让事件选项和预览读同一已选版本的数值，再切换两个差异明显的版本，逐一对照选项正文、悬停、实际发放和领取效果。若事件自身也有历史变化，单独核对事件选项的版本归属。
 
-编辑器提供外部本机控制时，按功能拆开读写配置、编译和载入执行，默认关闭控制入口。只需本机进程互操作时优先使用受当前系统账号约束的本机通信。校验、预览和导出可以仅生成产物，只有明确应用时才加载代码。分别核对未启用、只启用设置编辑、允许代码应用和独立导出包的行为。
+若项目包含独立开发工具，把编辑、编译和导出留在开发端。准备上架的模组将随包代码预编译，把可编辑规则表示为数据，由已编译的实现读取。分别核对编辑工具的导出与干净游戏环境中的实际加载。
+
+运行于游戏内的工坊分发内容需符合[官方审核规则](workshop.md#工坊分发规则)。遇到 115 的多文件清单、存储接口或战斗签名变化，查[版本迁移](version-migration.md)。
 
 ## 构建到真正生效
 
 1. 检查 `.csproj`、`Directory.Build.props`、`global.json`、锁定包和 build/publish targets。游戏 DLL 通常设 `Private=false`，避免把 `sts2.dll/GodotSharp.dll/0Harmony.dll` 作为模组产物复制过去；公共化程序集也只用作编译引用。
 2. 明确 build 和 publish 的差别。当前 Alchyr 模板 build 复制 DLL/PDB/JSON，publish 调编辑器导出 PCK；自定义工程可能完全不同。有的 target 允许导出失败仅记 warning，所以不能只看 `dotnet` 退出码。
 3. 资源变化就重新打包；核对新 PCK 的时间、大小、条目和目标目录。使用 Godot 的 headless `--export-pack <实际preset名> <输出PCK>`，preset 名从本项目 `export_presets.cfg` 读取，不臆造。
-4. 用静态检查器验证发布目录；需要时按 manifest ID 对比部署副本：
+4. 用静态检查器核对清单声明的主文件和额外文件。需要比对部署副本时，按 manifest ID 查找并逐个比较 SHA-256。
 
 ```powershell
 python '<skill>/scripts/check_package.py' '<发布目录>'

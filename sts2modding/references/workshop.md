@@ -24,6 +24,12 @@
 
 双击官方程序可生成 NewModWorkspace，之后重命名。已有发布继续用它的 workspace 与 `mod_id.txt`，不要把“目录名字”与工坊条目身份混淆。官方操作说明见 [README](https://github.com/megacrit/sts2-mod-uploader/blob/main/README.md)。
 
+## 工坊分发规则
+
+工坊会在提交后、向玩家分发前审核上传内容。工坊允许可检查的 C# 托管代码、GDScript，以及常规 Harmony 前置、后置、Transpiler 和在源码声明桩方法的反向补丁。原生程序或库、GDExtension、P/Invoke、模组启动或终止外部程序、动态编译或载入代码，以及隐藏代码或无法检查的文件不符合工坊分发规则。联网获取 JSON、图片等数据可以保留；运行时所需代码须随提交提供。辅助 DLL 与 PCK 交给清单装载。构建机运行的脚本和玩家游戏内执行的代码分开审查。 [官方规则](https://megacrit.com/sts2-mod-rules/) · [115 清单与存储迁移](version-migration.md)
+
+规则页在这次核对时将全局文件访问列作尚未强制执行的限制，建议迁往专属存储。旧条目按官方列出的过渡条件处理；发布时以现行规则为准。 [官方规则与既有条款](https://megacrit.com/sts2-mod-rules/)
+
 ## 首次发布
 
 1. 完成目标版本构建、资源导出和本地游戏验证，整理 content；仅含需要分发的模组产物。排除原版 DLL/PCK、publicized DLL、源工程缓存、备份、用户存档和调试日志。
@@ -100,7 +106,7 @@ JSON 用序列化器编码实际换行。Steam 正文用 BBCode 时，提交前�
 
 当前 STS2 创意工坊的新发布与更新按后台审核流程处理。**常规上传无需检查公开可见性，也无需等待或轮询审核。** 用工具退出码、`mod-uploader.log` 的 Steam 结果和目标 `PublishedFileId` 记录提交。工具确认成功时报告「已提交」，公开状态另记。`public` 表示配置的可见性。
 
-确需确认是否等候审核时，只用该模组作者或有管理权限的账号，在已登录的 Steam 客户端或网页打开作者可见的工坊条目。看到「等待版务人员批准」等明确提示后，报告「待审核」。账号未登录时，提交回执已足够结束常规上传。匿名页面无法访问、搜不到条目或显示旧版时，保留已知提交状态。遇到邮件验证或协议提示，由有权账号持有人处理。 [Steam 用户生成内容审核说明](https://help.steampowered.com/en/wizard/HelpWithUGCSubmission)
+需要查看这一次上传的审核状态或拒绝原因时，使用支持该命令的官方版本，运行 `ModUploader.exe status -w <workspace>`。保留上传器写在 `mod_id.txt` 旁的 `uploaded_content.txt`；条目 ID 与本次上传记录用途不同。按返回报告等待、批准或未批准及相应规则。缺少上传记录时不要为查询而重传，可由已登录且有管理权限的作者查条目页面。 [官方上传器说明](https://github.com/megacrit/sts2-mod-uploader#checking-whether-your-upload-was-approved)
 
 用户另行要求验证玩家可见性或订阅版本时，待条目可公开访问再查同一 ID。验证订阅加载时排除本地同 ID 开发版的遮蔽。
 

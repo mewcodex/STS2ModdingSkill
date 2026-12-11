@@ -11,6 +11,11 @@ sys.dont_write_bytecode = True
 from sts2_io import file_info, is_manifest, pck_header, sha256, strict_json, walk_files
 
 
+def unsafe_filename(name):
+    return (not isinstance(name, str) or not name or name in {".", ".."}
+            or any(c in '/\\:*?"<>|' or ord(c) < 32 or 127 <= ord(c) <= 159 for c in name))
+
+
 def scan(root: Path, errors: list, warnings: list):
     manifests = []
     if not root.is_dir():
@@ -34,7 +39,7 @@ def scan(root: Path, errors: list, warnings: list):
         if not is_manifest(data):
             continue
         mod_id = data.get("id")
-        if not isinstance(mod_id, str) or not mod_id.strip() or mod_id != mod_id.strip() or any(c in mod_id for c in '/\\:*?"<>|') or mod_id in {".", ".."}:
+        if unsafe_filename(mod_id) or mod_id != mod_id.strip():
             errors.append(f"Missing/unsafe manifest id: {path}")
             continue
         item = {"id": mod_id, "version": data.get("version"), "manifest": str(path), "files": [file_info(path, True)]}
@@ -48,27 +53,41 @@ def scan(root: Path, errors: list, warnings: list):
             warnings.append(f"{mod_id}: affects_gameplay omitted; v0.111 defaults true")
         elif type(data["affects_gameplay"]) is not bool:
             errors.append(f"{mod_id}: affects_gameplay must be a JSON boolean")
+        artifacts = []
         for key, suffix in (("has_dll", ".dll"), ("has_pck", ".pck")):
             enabled = data.get(key, False)
+            artifact = path.parent / (mod_id + suffix)
             if type(enabled) is not bool:
                 errors.append(f"{mod_id}: {key} must be a JSON boolean")
-                continue
-            artifact = path.parent / (mod_id + suffix)
-            if enabled:
-                if not artifact.is_file():
-                    errors.append(f"{mod_id}: {key}=true but missing {artifact}")
-                    continue
-                if artifact.stat().st_size == 0:
-                    errors.append(f"Empty artifact: {artifact}")
-                info = file_info(artifact, True)
-                if suffix == ".pck":
-                    try:
-                        info["pck_header"] = pck_header(artifact)
-                    except ValueError as error:
-                        errors.append(f"{artifact}: {error}")
-                item["files"].append(info)
+            elif enabled:
+                artifacts.append((key, artifact))
             elif artifact.is_file():
                 warnings.append(f"{artifact.name} exists but {key} is false/omitted")
+        for key, suffix in (("extra_dlls", ".dll"), ("extra_pcks", ".pck")):
+            names = data.get(key)
+            if names is None:
+                continue
+            if not isinstance(names, list):
+                errors.append(f"{mod_id}: {key} must be an array of filenames or null")
+                continue
+            for name in names:
+                if unsafe_filename(name) or not name.endswith(suffix):
+                    errors.append(f"{mod_id}: {key} expects a plain filename ending in {suffix}, got {name!r}")
+                    continue
+                artifacts.append((key, path.parent / name))
+        for key, artifact in artifacts:
+            if not artifact.is_file():
+                errors.append(f"{mod_id}: {key} declares missing {artifact}")
+                continue
+            if artifact.stat().st_size == 0:
+                errors.append(f"Empty artifact: {artifact}")
+            info = file_info(artifact, True)
+            if artifact.suffix == ".pck":
+                try:
+                    info["pck_header"] = pck_header(artifact)
+                except ValueError as error:
+                    errors.append(f"{artifact}: {error}")
+            item["files"].append(info)
         deps = data.get("dependencies", [])
         if deps is None:
             deps = []

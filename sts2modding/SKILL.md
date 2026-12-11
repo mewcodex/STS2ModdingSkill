@@ -40,6 +40,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 移植原文与实装分歧、触发时点、实机选牌错位 | [裁定来源差异](references/character-manual.md#移植时怎样裁定原文与实装的分歧) · [触发条件](references/character-manual.md#跨代引擎中容易看错的触发条件) · [选牌与高亮](references/debugging.md#选牌高亮与兼容性异常) |
 | 抽牌溢出、复制、触发次数、临时生命 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [承伤与离场](references/character-manual.md#伤害临时生命与非胜利结算) |
 | 玩家觉得几张牌作用相同、越打越缺攻防 | [用同一手牌比较原版效果](references/character-manual.md#用同一手牌比较最近的原版效果) · [按对象分析消耗](references/card-pools.md#卡池成分分析) |
+| 从 v0.114 升至 v0.115、维护跨版本支持或迁移文本覆盖 | [版本迁移](references/version-migration.md) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
 | 回合与选牌时点、承伤、随机数、联机恢复与复制 | [state-and-multiplayer.md](references/state-and-multiplayer.md) |
@@ -56,7 +57,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 - **区分磁盘与虚拟路径。** 磁盘 `mods/MyMod/MyMod.pck` 不意味着包内资源在 `res://mods/MyMod/`。从代码请求的路径反查 PCK 条目、导入映射及实际资源类型。
 - **依赖按需求选择。** 原生加载器即可加载模组；BaseLib、RitsuLib、公共化工具都是可选方案。采用某个库时同时核对编译依赖、运行时 manifest 和实际加载版本。
 - **PCK 不变时立即部署。** 原样保留已安装的 PCK，只更新有变化的 DLL、清单等文件。游戏正在运行也照常执行，无需等待退出、要求重启或打断当前对局。磁盘更新后核对文件。新版由下一次启动加载，实际载入另记。详见[构建与部署](references/development.md#构建到真正生效)。
-- **工坊提交与审核分别记录。** 当前 STS2 工坊新条目和更新可能进入后台审核。常规上传以工具返回和目标 ID 验收。需要查看待审状态时，只使用已登录且有权管理该条目的模组作者账号，详见[工坊验收流程](references/workshop.md#提交与审核的验收)。
+- **工坊提交与审核分别记录。** 常规上传以工具回执和目标 ID 验收。确需了解审核结果或原因时，使用新版官方上传器的 `status` 和原上传工作区，见[工坊验收流程](references/workshop.md#提交与审核的验收)。
 - **行动范围跟随请求。** 开发指南不自动授权发布到工坊、修改用户进度或终止其正在玩的进程。已有明确部署/上传授权时，在对应范围完成准备和执行，不重复索要同一授权。调试报告要说明实测范围与尚未运行的场景。
 
 按[单卡职责](references/character-manual.md#先定单卡职责)审查设计。稳定攻防、过牌和成长按实际收益验收。牌面确有多个可行操作时，再比较选项是否都有用途。

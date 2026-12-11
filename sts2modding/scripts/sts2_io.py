@@ -69,4 +69,7 @@ def pck_header(path: Path) -> dict:
 
 
 def is_manifest(value) -> bool:
-    return isinstance(value, dict) and ("has_dll" in value or "has_pck" in value)
+    return isinstance(value, dict) and (
+        "has_dll" in value or "has_pck" in value
+        or ("id" in value and ("extra_dlls" in value or "extra_pcks" in value))
+    )
