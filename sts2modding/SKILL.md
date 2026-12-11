@@ -40,7 +40,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 移植原文与实装分歧、触发时点、实机选牌错位 | [裁定来源差异](references/character-manual.md#移植时怎样裁定原文与实装的分歧) · [触发条件](references/character-manual.md#跨代引擎中容易看错的触发条件) · [选牌与高亮](references/debugging.md#选牌高亮与兼容性异常) |
 | 抽牌溢出、复制、触发次数、临时生命 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [承伤与离场](references/character-manual.md#伤害临时生命与非胜利结算) |
 | 玩家觉得几张牌作用相同、越打越缺攻防 | [用同一手牌比较原版效果](references/character-manual.md#用同一手牌比较最近的原版效果) · [按对象分析消耗](references/card-pools.md#卡池成分分析) |
-| 从 v0.114 升至 v0.115、维护跨版本支持或迁移文本覆盖 | [版本迁移](references/version-migration.md) |
+| 从 v0.114 升至 v0.115、维护跨版本支持或迁移文本覆盖 | [版本迁移](references/version-migration.md) · [旋律的失去与重新获得](references/version-migration.md#旋律可以在同一回合失去并重新获得) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
 | 回合与选牌时点、承伤、随机数、联机恢复与复制 | [state-and-multiplayer.md](references/state-and-multiplayer.md) |
