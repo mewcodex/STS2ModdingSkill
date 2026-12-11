@@ -38,6 +38,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
 | 移植原文与实装分歧、触发时点、实机选牌错位 | [裁定来源差异](references/character-manual.md#移植时怎样裁定原文与实装的分歧) · [触发条件](references/character-manual.md#跨代引擎中容易看错的触发条件) · [选牌与高亮](references/debugging.md#选牌高亮与兼容性异常) |
+| 移植连续抽牌、同名标记、暴击、临时生命、角色能量盘与教程 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [受伤与撤离](references/character-manual.md#伤害临时生命与非胜利结算) · [战斗反馈](references/character-manual.md#还原角色专属的战斗反馈) |
 | 玩家觉得几张牌作用相同、越打越缺攻防 | [用同一手牌比较原版效果](references/character-manual.md#用同一手牌比较最近的原版效果) · [按对象分析消耗](references/card-pools.md#卡池成分分析) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
