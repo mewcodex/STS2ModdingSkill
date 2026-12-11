@@ -108,6 +108,17 @@ JSON 用序列化器编码实际换行。Steam 正文用 BBCode 时，提交前�
 
 需要查看这一次上传的审核状态或拒绝原因时，使用支持该命令的官方版本，运行 `ModUploader.exe status -w <workspace>`。保留上传器写在 `mod_id.txt` 旁的 `uploaded_content.txt`；条目 ID 与本次上传记录用途不同。按返回报告等待、批准或未批准及相应规则。缺少上传记录时不要为查询而重传，可由已登录且有管理权限的作者查条目页面。 [官方上传器说明](https://github.com/megacrit/sts2-mod-uploader#checking-whether-your-upload-was-approved)
 
+v0.3.0 的 `status` 有独立的退出码。先确认执行的是查询命令，再解释返回值。 [查询实现](https://github.com/megacrit/sts2-mod-uploader/blob/v0.3.0/src/StatusCommand.cs) · [状态与退出码](https://github.com/megacrit/sts2-mod-uploader/blob/v0.3.0/src/ReviewStatus.cs)
+
+| 查询结果 | 可以报告什么 |
+| --- | --- |
+| `Not seen yet`（4） | 状态服务对本次内容返回 404，暂查不到记录。保留原回执，核对条目 ID 与上传记录。无法由此判断排队进度或推断 Steam 提交失败 |
+| `waiting`（2） | 服务已登记，等待检查 |
+| `approved`（0） | 本次内容通过检查。订阅端收到的版本另查 |
+| `not-approved`（3） | 本次内容未通过，按服务实际给出的规则编号和原因记录 |
+
+网络错误、请求失败或解析异常单独记为查询失败。仅为查询状态，无需重新提交内容。
+
 用户另行要求验证玩家可见性或订阅版本时，待条目可公开访问再查同一 ID。验证订阅加载时排除本地同 ID 开发版的遮蔽。
 
 需要回验时，记录上传回执、条目与分支登记的内容清单，以及客户端实际收到的包。一次更新中，公开记录与 Steam 公布的内容清单已指向新版，同一条目的实际下载仍是旧 manifest。要确认订阅端拿到了此版本，取对应分支的下载副本，比对关键文件或包哈希。仅更新 DLL/PCK 时先核对上传工具是否会修改条目元数据或兼容分支范围，按已确认的发布范围配置。

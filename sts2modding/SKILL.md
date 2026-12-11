@@ -30,9 +30,11 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 反编译、资源恢复、建立原版代码检索路线 | [reverse-engineering.md](references/reverse-engineering.md) |
 | 新建模组、manifest、模型注册、Harmony、构建部署 | [development.md](references/development.md) |
 | 引用关键词、悬停、升级着色与条件高亮 | [本地化与卡面显示](references/development.md#引用关键词与卡面高亮) |
+| 角色译文缺失、切换语言后混用两种语言 | [角色文本与语言回退](references/character-manual.md#角色文本与语言回退) |
 | 「能量」与「耗能」、增减费、回能的图标写法 | [能量与耗能的写法](references/character-manual.md#能量与耗能的写法) |
 | 卡图、PCK、atlas、缓存、音效与动效 | [resources.md](references/resources.md) |
 | 角色原型、选人与图鉴、Epoch 与结局、Spine 与充能球挂点 | [characters.md](references/characters.md) |
+| 角色设置、先古奖励、初始遗物升级与公共功能包 | [设置页](references/characters.md#从选人页进入角色设置) · [先古奖励](references/character-manual.md#先古奖励与初始遗物升级) · [内置公共程序集与同名状态](references/version-migration.md#多个模组内置同一功能包) |
 | 移植或实现完整设计稿、专属 UI、原文与实装冲突 | [手册的开工检查](references/character-manual.md#开工前确认模组的特殊性) |
 | 角色机制、[单卡设计](references/character-manual.md#先定单卡职责)、卡面文案、美术与发布 | [角色模组设计与制作手册](references/character-manual.md) |
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
