@@ -38,7 +38,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 看社区模组演示、实况、源码和发布包，记录设计样本与 credit | [手册的调研与参考](references/character-manual.md#2-调研与参考) |
 | 卡牌分类、[卡池成分分析](references/card-pools.md#卡池成分分析)、扩池、X 费与先古牌 | [card-pools.md](references/card-pools.md) |
 | 移植原文与实装分歧、触发时点、实机选牌错位 | [裁定来源差异](references/character-manual.md#移植时怎样裁定原文与实装的分歧) · [触发条件](references/character-manual.md#跨代引擎中容易看错的触发条件) · [选牌与高亮](references/debugging.md#选牌高亮与兼容性异常) |
-| 移植连续抽牌、同名标记、暴击、临时生命、角色能量盘与教程 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [受伤与撤离](references/character-manual.md#伤害临时生命与非胜利结算) · [战斗反馈](references/character-manual.md#还原角色专属的战斗反馈) |
+| 抽牌溢出、复制、触发次数、临时生命 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [承伤与离场](references/character-manual.md#伤害临时生命与非胜利结算) |
 | 玩家觉得几张牌作用相同、越打越缺攻防 | [用同一手牌比较原版效果](references/character-manual.md#用同一手牌比较最近的原版效果) · [按对象分析消耗](references/card-pools.md#卡池成分分析) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
@@ -59,7 +59,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 - **工坊提交与审核分别记录。** 当前 STS2 工坊新条目和更新可能进入后台审核。常规上传以工具返回和目标 ID 验收。需要查看待审状态时，只使用已登录且有权管理该条目的模组作者账号，详见[工坊验收流程](references/workshop.md#提交与审核的验收)。
 - **行动范围跟随请求。** 开发指南不自动授权发布到工坊、修改用户进度或终止其正在玩的进程。已有明确部署/上传授权时，在对应范围完成准备和执行，不重复索要同一授权。调试报告要说明实测范围与尚未运行的场景。
 
-整理或分发设计案例时，用匿名卡名和必要的文案片段，保留结算所需的术语、数值与界面条件。讨论命名或交付实机卡表时使用对应的真实文本。详见[教学案例匿名](references/character-manual.md#教学案例匿名)。
+按[单卡职责](references/character-manual.md#先定单卡职责)审查设计。稳定攻防、过牌和成长按实际收益验收。牌面确有多个可行操作时，再比较选项是否都有用途。
 
 ## 附带工具与样例
 
@@ -67,4 +67,4 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 - `scripts/check_package.py`：静态检查产物命名、manifest、缺失文件、重复 ID、PCK 基础头、Workshop 工作区；可按 SHA-256 对比部署副本。不能替代 Godot 资源加载和游戏内测试。
 - [assets/minimal-code-mod](assets/minimal-code-mod)：可编译的原生加载器最小代码入口，不依赖 BaseLib，不自动部署。只用于验证代码加载；新增内容应选当前兼容的内容/角色模板。
 
-维护本 skill 时，把新发现写入最相关的参考，并标明版本、证据和适用条件。修正已证实的误导点，避免每次失败都增加一条普遍禁令。
+维护本技能时，先说明换一个角色后，这条经验还能帮助开发者作什么判断。角色独有的演出、专名与实现约定留在项目文档。教学案例用中性指代和简短片段，保留原版术语。技术定位、命名审稿和卡面原文导出按任务使用真名。见[教学案例匿名](references/character-manual.md#教学案例匿名)。
