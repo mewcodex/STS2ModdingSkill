@@ -29,6 +29,7 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 找安装、模组、存档、日志、版本与工具 | [environment.md](references/environment.md) |
 | 反编译、资源恢复、建立原版代码检索路线 | [reverse-engineering.md](references/reverse-engineering.md) |
 | 新建模组、manifest、模型注册、Harmony、构建部署 | [development.md](references/development.md) |
+| 新建角色卡池、拆分大型效果分派、维护单卡 | [单卡独立实现与共享机制](references/character-manual.md#单卡独立实现与共享机制) · [C# 示例](references/character-manual.md#单卡示例) · [重构核对](references/character-manual.md#拆分已有卡池时保留行为) |
 | 引用关键词、悬停、升级着色与条件高亮 | [本地化与卡面显示](references/development.md#引用关键词与卡面高亮) |
 | 角色译文缺失、切换语言后混用两种语言 | [角色文本与语言回退](references/character-manual.md#角色文本与语言回退) |
 | 「能量」与「耗能」、增减费、回能的图标写法 | [能量与耗能的写法](references/character-manual.md#能量与耗能的写法) |

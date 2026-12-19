@@ -69,6 +69,8 @@ mods/
 
 BaseLib 的常见方式是继承 `CustomCardModel` 或模板的模组卡基类，通过 `[Pool(typeof(...))]` 加入卡池。这是 BaseLib 的能力，不是原生 attribute。自定义模型的 ID 生成、注册扫描和继承标签行为要对照所用库版本。已有原生注册工程不必为一个修复迁移到该方式。[CustomCardModel](https://alchyr.github.io/BaseLib-Wiki/docs/models/custom-card.html)
 
+固定卡池中的手写牌，默认用独立模型类和同名文件承载该牌的行为。共用命令按动作复用，持续规则由有相应生命周期的状态或遗物持有。已有项目按当前注册方式接入，重排源码前先保存实际牌池顺序。详见[单卡独立实现与共享机制](character-manual.md#单卡独立实现与共享机制)及[可编译的模型示例](character-manual.md#单卡示例)。
+
 一张新卡至少验证这些链路：
 
 1. 加载器装载了程序集，模型能通过实际 `ModelId` 查询。
