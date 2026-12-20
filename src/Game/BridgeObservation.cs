@@ -6,7 +6,9 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
@@ -49,6 +51,19 @@ internal static partial class GameStateService
     internal static NCardBundle[] VisibleBundles(NChooseABundleSelectionScreen screen) =>
         screen.GetNode<Godot.Control>("%BundleRow").GetChildren().OfType<NCardBundle>()
             .Where(bundle => bundle.IsVisibleInTree() && bundle.Hitbox.IsEnabled).ToArray();
+
+    private sealed record MapBoss(string? id, int col, int row);
+
+    // Match NMapScreen's two node bindings. Only the current act's rendered map
+    // defines the lineup. Never read the encounter queue or infer it from A10.
+    private static MapBoss[] VisibleBosses(RunState run)
+    {
+        if (run.Map is NullActMap) return [];
+        var first = run.Map.BossMapPoint.coord;
+        var boss = new MapBoss(run.Act.BossEncounter?.Id.Entry, first.col, first.row);
+        if (run.Map.SecondBossMapPoint is not { } second) return [boss];
+        return [boss, new MapBoss(run.Act.SecondBossEncounter?.Id.Entry, second.coord.col, second.coord.row)];
+    }
 
     // A fresh whitelist, not the upstream agent_view (which includes the run seed).
     public static BridgeFrame BuildBridgeFrame()
@@ -103,6 +118,11 @@ internal static partial class GameStateService
         }
         var pcs = player.PlayerCombatState;
         var enemies = combat?.Enemies.Where(e => e.IsAlive).ToList() ?? new List<Creature>();
+        var bosses = VisibleBosses(run);
+        var onMap = CanChooseMapNode(screen, run);
+        var currentBoss = !onMap && run.CurrentRoom is CombatRoom { RoomType: RoomType.Boss } room
+            ? room.Encounter.Id.Entry : null;
+        var nextBoss = bosses.FirstOrDefault(b => !run.VisitedMapCoords.Contains(new MapCoord(b.col, b.row)));
         var raw = new Dictionary<string, object?>
         {
             ["decision"] = "waiting",
@@ -111,7 +131,9 @@ internal static partial class GameStateService
                 ascension = run.AscensionLevel, room_type = run.CurrentRoom?.RoomType.ToString(),
                 round = combat?.RoundNumber ?? 0, energy = pcs?.Energy ?? 0,
                 max_energy = pcs?.MaxEnergy ?? player.MaxEnergy, stars = pcs?.Stars ?? 0,
-                boss = new { id = run.Act.BossEncounter?.Id.Entry },
+                bosses,
+                current_boss = currentBoss,
+                boss = new { id = currentBoss ?? nextBoss?.id },
             },
             ["player"] = new {
                 id = player.Character.Id.ToString(), name = player.Character.Id.Entry,
@@ -307,18 +329,20 @@ internal static partial class GameStateService
             }
             if (CanSkipRewardCards(screen)) frame.Add("skip_card_reward", "skip_reward_cards");
         }
-        else if (CanChooseMapNode(screen, run))
+        else if (onMap)
         {
             var map = BuildMapPayload(screen, run)!;
             raw["decision"] = "map_select";
             raw["choices"] = map.available_nodes.Select(n => new { col = n.col, row = n.row, type = n.node_type }).ToArray();
             raw["map"] = new {
                 current_coord = map.current_node,
+                bosses,
                 rows = map.nodes.GroupBy(n => n.row).OrderBy(g => g.Key).Select(g => g.Select(n => new {
                     col = n.col, row = n.row, type = n.node_type,
                     children = n.children, visited = n.visited, current = n.is_current,
                 }).ToArray()).ToArray(),
                 boss = map.nodes.Where(n => n.is_boss).Select(n => new { col = n.col, row = n.row, type = n.node_type }).FirstOrDefault(),
+                second_boss = map.nodes.Where(n => n.is_second_boss).Select(n => new { col = n.col, row = n.row, type = n.node_type }).FirstOrDefault(),
             };
             foreach (var n in map.available_nodes)
                 frame.Add("select_map_node", "choose_map_node", new { col = n.col, row = n.row }, option: n.index);

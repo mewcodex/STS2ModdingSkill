@@ -79,6 +79,28 @@ def resolve(obs, stamp, token):
     return matches[0]
 
 
+def boss_line(view):
+    """Display the current map's public lineup, independent of action indices."""
+    raw = view["frame"].get("raw") or {}
+    ctx = raw.get("context") or {}
+    if not ctx:
+        return ""
+    bosses = ctx.get("bosses") or (raw.get("map") or {}).get("bosses") or []
+    ids = [b.get("id") or "?" for b in bosses]
+    double = ctx.get("act") == 3 and (ctx.get("ascension") or 0) >= 10
+    if not ids and not double:
+        return ""
+    if double and len(ids) < 2:
+        # The legacy boss field can still point at boss one during boss two.
+        ids = (ids or [(ctx.get("boss") or {}).get("id") or "?"]) + ["?"]
+    line = "本幕首领 " + " → ".join(ids)
+    if ctx.get("current_boss"):
+        line += "  当前交战 " + ctx["current_boss"]
+    if "?" in ids:
+        line += "  首领信息不完整，请核对游戏地图和桥接版本"
+    return line
+
+
 def hand_effects(view):
     """Group visible card afflictions by hand slot, including unplayable cards."""
     frame = view["frame"]
@@ -136,6 +158,8 @@ def main():
         play.apply(obs, resolve(obs, args.stamp, args.index))
         obs = play.get(ready=True)
     view = public_view(obs, args.hide_intents)
+    if line := boss_line(view):
+        print(line)
     g.compact(view)
     if view["frame"].get("reason"):
         print("reason", view["frame"]["reason"])

@@ -8,6 +8,14 @@
 
 遇到额外按钮，先核对原生界面的解锁、就绪、目标、选择弹窗和结算时点。桥接有缺口时只改隔离副本。把可见资源、当前可用动作和实际目标写入观察与版本校验，调用模组自身的操作入口，保留行动队列与合法性校验。不要直接改资源、发奖励或调内部结算来代替点击。只对目标模组加载适配，其他角色不依赖该程序集。看不到按钮时检查加载、角色、解锁、是否处于玩家行动阶段及是否有待确认弹窗。
 
+## 核对本幕首领
+
+桥接 0.2.1 起，`step.py` 和 `play.py` 显示「本幕首领」及交战中的首领。自写界面保留 `step.boss_line(view)`，其中 `view` 是过滤后的观察。进入第三幕、续局或地图重建后，在第一次选路前核对一次。
+
+- `raw.context.bosses` 按挑战顺序给出本幕地图上的 `id`、`col`、`row`。地图页的 `raw.map.bosses` 与它一致，可分别对照 `map.boss` 和 `map.second_boss` 的坐标。单王幕只有一项。
+- `raw.context.current_boss` 标记当前首领房间的遭遇。兼容字段 `context.boss.id` 只表示当前或下一位，不能用它判断全幕有几位首领。实战目标和意图仍看可见敌人。
+- 标准 A10 三幕出现问号或只报一位，先重新观察稳定的地图，核对游戏地图上的两个图标。旧版只返回第一王，即使进了第二战也可能沿用旧值。检查实际加载的 DLL 和客户端是否一起更新。无法确认时保留未知，不从存档、种子或未公开的房间队列推断。
+
 ## 观察和发送
 
 在包根目录另开终端。第一次只读取状态。后续命令都在 client 目录执行。
@@ -53,6 +61,6 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 
 确需恢复时，先记录原因、当前局面和 manual-trajectory.jsonl 的行号。执行 `New-Item -ItemType File stop-test`，等启动器确认本次进程退出。给停止标记、pid.txt 和各日志加唯一编号留档，保留原 session.json 和轨迹。回包根目录用 `./Start-Play.ps1 -ContinueIsolated -Headless` 续局，沿用原角色和模组。窗口模式去掉 -Headless。重新连接新进程，核对当前房间和上次选择，再用新 stamp 操作。没有原生存档或已结算时不能重开冒充续局。
 
-胜负后继续处理尾声对话。GAME_OVER 也可能表示玩家暂不可用，不能单独作凭证。读取匹配种子的 .run JSON，核对 build_id、ascension、game_mode、win、was_abandoned、killed_by_encounter 和末层 player_stats。双王第二场的 context.boss 可能仍指向第一王。实战看当前可见敌人，复盘用 map_point_history 中对应房间的 rooms[].model_id 和 turns_taken 核实。
+胜负后继续处理尾声对话。GAME_OVER 也可能表示玩家暂不可用，不能单独作凭证。读取匹配种子的 .run JSON，核对 build_id、ascension、game_mode、win、was_abandoned、killed_by_encounter 和末层 player_stats。复盘用 map_point_history 中对应房间的 rooms[].model_id 和 turns_taken 核实。
 
 保存匹配的战绩、手选轨迹、重打分界与简短复盘。完成后在 client 目录用 `New-Item stop-test -ItemType File` 通知启动脚本关闭，等会话退出并检查对应 PID。用户指定保留实例或只暂停时按其要求处理。

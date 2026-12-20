@@ -111,6 +111,8 @@ def main():
     args = cli.parse_args()
     obs = step.public_view(get(ready=True), args.hide_intents)
     raw = obs["frame"].get("raw") or {}
+    if line := step.boss_line(obs):
+        print(line)
     if args.view == "deck":
         player = raw.get("player", {})
         for key in ("deck", "relics", "potions"):

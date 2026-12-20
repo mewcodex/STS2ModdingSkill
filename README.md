@@ -38,6 +38,8 @@ Set-Location client
 python -X utf8 step.py
 ~~~
 
+桥接 0.2.1 会按地图顺序显示本幕首领。标准 A10 进入第三幕时应看到两位，进入战斗后还会标明当前首领。旧包请同时更新桥接 DLL、清单和客户端。详见[核对本幕首领](sts2-play/references/runtime.md#核对本幕首领)和[双王备战](sts2-play/references/general.md#三幕开图就按双王抓牌)。
+
 每步核对 `ready`、`stamp` 和当前菜单。普通动作使用菜单号，结束回合用 `end`，单张选牌用输出中的 `card:下标:全名`。详见[操作和恢复](sts2-play/references/runtime.md)。
 
 在 `client` 目录运行 `New-Item -ItemType File stop-test` 通知启动器关闭本次实例。启动器运行上限为 150 分钟。只在存在本局原生存档时续局，先归档停止标记，再从包根目录运行 `./Start-Play.ps1 -ContinueIsolated -Headless`。不要转发运行过的目录、连接凭证、存档或日志。
