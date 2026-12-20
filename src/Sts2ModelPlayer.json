@@ -1,0 +1,8 @@
+{
+  "id": "Sts2ModelPlayer",
+  "affects_gameplay": true,
+  "name": "Sts2ModelPlayer isolated A10 test",
+  "has_dll": true,
+  "version": "0.2.0",
+  "has_pck": false
+}

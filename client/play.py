@@ -1,0 +1,129 @@
+"""Inspect and send explicitly chosen actions to the isolated game's bridge."""
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+HERE = Path(__file__).resolve().parent
+pid = HERE.joinpath("pid.txt").read_text().strip()
+connection = Path(os.environ["LOCALAPPDATA"]) / "Sts2ModelPlayer" / f"connection-{pid}.json"
+config = json.loads(connection.read_bytes())
+url = config["url"].rstrip("/")
+if url != "http://127.0.0.1:18276" or str(config["pid"]) != pid:
+    raise ValueError("Unexpected local endpoint or session PID")
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def request(path, payload=None):
+    headers = {"Authorization": "Bearer " + config["token"]}
+    data = None if payload is None else json.dumps(payload).encode()
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        with opener.open(urllib.request.Request(url + path, data, headers), timeout=15) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"{path} HTTP {error.code}: {error.read().decode()}") from None
+
+
+def get(ready=False):
+    for _ in range(70 if ready else 1):
+        obs = request("/observation")
+        if not ready or obs["control"]["ready"] or obs["frame"]["screen"] == "GAME_OVER":
+            return obs
+        time.sleep(0.09)
+    return obs
+
+
+def brief(command):
+    return command["action"], command.get("args", {})
+
+
+def log(frame, command, status):
+    item = {"screen": frame["screen"], "raw": frame.get("raw"), "options": frame["options"],
+            "action": command, "status": status}
+    with HERE.joinpath("manual-trajectory.jsonl").open("a", encoding="utf-8") as out:
+        print(json.dumps(item, ensure_ascii=False), file=out)
+
+
+def apply(obs, option):
+    control = {key: obs["control"][key] for key in ("session", "revision")}
+    request("/arm", {**control, "steps": 1})
+    try:
+        ack = request("/action", {**control, "option_id": option["id"], "request_id": uuid.uuid4().hex})
+    except Exception as error:
+        log(obs["frame"], option["command"], str(error))
+        raise
+    log(obs["frame"], option["command"], ack["status"])
+    time.sleep(0.08)
+
+
+def short(value):
+    if not isinstance(value, dict):
+        return value
+    keys = ("index", "id", "name", "cost", "energy_cost", "is_upgraded",
+            "description", "target_type", "price", "x", "y", "room_type",
+            "hp", "max_hp", "block", "intents", "vars", "amount", "powers")
+    result = {k: value[k] for k in keys if k in value}
+    for k in ("id", "name"):
+        if k in result and result[k]:
+            result[k] = result[k].split(".")[-1]
+    return result or value
+
+
+def show(obs):
+    frame = obs["frame"]
+    raw = frame.get("raw") or {}
+    print(frame["screen"], frame.get("reason"), "ready", obs["control"]["ready"], raw.get("context"))
+    p = raw.get("player", {})
+    if frame["screen"] == "COMBAT" and raw.get("hand") is not None:
+        print(f"Draw {raw.get('draw_pile_count')}  HP {p.get('hp')}/{p.get('max_hp')}  Block {p.get('block')}  Powers {[(x['id'].split('.')[-1], x['amount']) for x in p.get('powers', [])]}  Potions {[(x['index'], short(x)['id']) for x in p.get('potions', [])]}")
+        for i, enemy in enumerate(raw.get("enemies", [])):
+            intents = [(x["type"], {"total_damage": x["damage"], "hits": x["hits"]}) for x in enemy["intents"]]
+            print(i, short(enemy)["id"], enemy["hp"], "+", enemy["block"], intents, [(x['id'].split('.')[-1], x['amount']) for x in enemy.get('powers', [])])
+        print("Hand", " | ".join(f"{i} {short(card)['id']}{'+' if card['upgraded'] else ''} @{card['cost']}" for i, card in enumerate(raw["hand"])))
+        return
+    print("player", {k: p[k] for k in ("hp", "max_hp", "block", "gold", "deck_size", "powers", "potions") if k in p})
+    for key, val in raw.items():
+        if key in {"decision", "context", "player", "draw_pile_public", "draw_pile_count", "discard_pile", "exhaust_pile"}:
+            continue
+        if key == "map":
+            for row in val["rows"]:
+                print(" ".join(f"{i['row']},{i['col']}:{i['type'][:3]}>{','.join(str(c['col']) for c in i.get('children',[]))}" for i in row))
+        elif key in {"hand", "enemies", "cards"} and isinstance(val, list):
+            for i, item in enumerate(val):
+                print(key, i, json.dumps({**short(item), "stats": item.get("stats")} if key == "cards" else short(item), ensure_ascii=False))
+        else:
+            print(key, json.dumps(val, ensure_ascii=False))
+    print("options", " | ".join(f"{i} {brief(o['command'])}" for i, o in enumerate(frame["options"])))
+
+
+def main():
+    import argparse
+    import step
+    cli = argparse.ArgumentParser(description="Inspect the current visible state. Use step.py to act.")
+    cli.add_argument("view", nargs="?", choices=("state", "deck", "piles", "hand"), default="state")
+    cli.add_argument("--hide-intents", action="store_true")
+    args = cli.parse_args()
+    obs = step.public_view(get(ready=True), args.hide_intents)
+    raw = obs["frame"].get("raw") or {}
+    if args.view == "deck":
+        player = raw.get("player", {})
+        for key in ("deck", "relics", "potions"):
+            print(key, json.dumps(player.get(key, []), ensure_ascii=False))
+    elif args.view == "piles":
+        for pile in ("draw_pile_public", "discard_pile", "exhaust_pile"):
+            print(pile, [short(c).get("id") for c in raw.get(pile, [])])
+    elif args.view == "hand":
+        for i, card in enumerate(raw.get("hand") or []):
+            print(i, json.dumps(card, ensure_ascii=False))
+    else:
+        show(obs)
+
+
+if __name__ == "__main__":
+    main()

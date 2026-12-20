@@ -1,0 +1,150 @@
+"""Show or execute exactly one explicitly selected bridge option. No policy or retries."""
+import argparse
+import hashlib
+import json
+
+
+def public_view(obs, hide_intents=False):
+    """Prepare enemy intents for display without changing the signed observation."""
+    frame = obs["frame"]
+    raw = frame.get("raw") or {}
+    if not raw.get("enemies"):
+        return obs
+
+    def obscured(unit):
+        if unit.get("intent_visible") is False or unit.get("intent_hidden"):
+            return True
+        return any(marker in str(power.get("id") or power.get("name", "")).upper()
+                   for power in unit.get("powers") or []
+                   for marker in ("HIDDEN_INTENT", "HIDE_INTENT", "INTENT_HIDDEN"))
+
+    hide_all = hide_intents or obscured(raw) or obscured(raw.get("player") or {})
+    enemies = []
+    for enemy in raw["enemies"]:
+        public = enemy.copy()
+        # Internal move identifiers can reveal even a previously concealed move.
+        public.pop("current_move", None)
+        public.pop("public_move_history", None)
+        if "intents" in public and (hide_all or obscured(enemy)):
+            public["intents"] = [{"type": "未知", "damage": None, "hits": None}]
+        enemies.append(public)
+    return {**obs, "frame": {**frame, "raw": {**raw, "enemies": enemies}}}
+
+
+def key(obs):
+    ctrl = obs["control"]
+    frame = obs["frame"]
+    data = [ctrl["session"], ctrl["revision"], frame["screen"], frame["options"], frame.get("raw")]
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def choice(obs, stamp, index):
+    if not obs["control"]["ready"] or stamp != key(obs):
+        raise ValueError("Observation changed or not ready. Inspect again.")
+    options = obs["frame"]["options"]
+    if not 0 <= index < len(options):
+        raise ValueError("Invalid menu index")
+    return options[index]
+
+
+def resolve(obs, stamp, token):
+    """Resolve one explicit CLI choice. Never fall back to a different action."""
+    if not obs["control"]["ready"] or key(obs) != stamp:
+        raise ValueError("Observation changed or not ready. Inspect again.")
+    options = obs["frame"]["options"]
+    if token == "end":
+        matches = [op for op in options if op["command"]["action"] == "end_turn"]
+    elif token.startswith("card:"):
+        _, index, name = token.split(":", 2)
+        cards = (obs["frame"].get("raw") or {}).get("cards") or []
+        if not index.isdecimal() or int(index) >= len(cards):
+            raise ValueError("Card is missing. Inspect again.")
+        card = cards[int(index)]
+        if not name or name not in (card.get("name"), card.get("id")):
+            raise ValueError("Card identity changed. Inspect again.")
+        matches = [op for op in options if op["command"]["action"] == "select_cards"
+                   and str((op["command"].get("args") or {}).get("indices")) == index]
+    else:
+        selected = choice(obs, stamp, int(token))
+        action = selected["command"]["action"]
+        if action == "end_turn":
+            raise ValueError("Use end explicitly to end the turn.")
+        if action == "select_cards":
+            indices = str((selected["command"].get("args") or {}).get("indices", ""))
+            if indices.isdecimal() and (obs["frame"].get("raw") or {}).get("cards"):
+                raise ValueError("Use card:INDEX:NAME for a single card selection.")
+        return selected
+    if len(matches) != 1:
+        raise ValueError("Expected exactly one legal action. Inspect again.")
+    return matches[0]
+
+
+def hand_effects(view):
+    """Group visible card afflictions by hand slot, including unplayable cards."""
+    frame = view["frame"]
+    raw = frame.get("raw") or {}
+    if frame["screen"] != "COMBAT":
+        return
+    powers = (raw.get("player") or {}).get("powers") or []
+    groups = {}
+    for index, card in enumerate(raw.get("hand") or []):
+        effect = card.get("affliction")
+        if effect:
+            groups.setdefault(str(effect), []).append(str(index))
+    if any(p.get("id") == "POWER.RINGING_POWER" for p in powers):
+        yield "昏眩 RINGING · 本回合总共只能打 1 张，零费也计入"
+    for effect, slots in groups.items():
+        hint = " · 魂缚牌每回合合计限打 1 张" if effect == "AFFLICTION.BOUND" else ""
+        yield f"{effect} hand[{', '.join(slots)}]{hint}"
+
+
+def labels(frame):
+    raw = frame.get("raw") or {}
+    for i, opt in enumerate(frame["options"]):
+        cmd = opt["command"]
+        action, args = cmd["action"], cmd.get("args") or {}
+        extra = ["use end"] if action == "end_turn" else []
+        if action == "select_cards":
+            for token in str(args.get("indices", "")).split(","):
+                if token.isdigit() and int(token) < len(raw.get("cards", [])):
+                    card = raw["cards"][int(token)]
+                    name = card.get("name") or card.get("id")
+                    extra.append(f"card[{token}]={name}")
+                    if str(args["indices"]) == token:
+                        extra.append(f"use card:{token}:{name}")
+        if action == "play_card":
+            for arg, zone in [("card_index","hand"),("target_index","enemies")]:
+                j = args.get(arg)
+                if isinstance(j, int) and 0 <= j < len(raw.get(zone, [])):
+                    obj = raw[zone][j]
+                    extra.append(f"{zone}[{j}]={obj.get('name') or obj.get('id')}")
+        yield f"menu[{i}] {action} {args} " + " ".join(extra)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--hide-intents", action="store_true", help="Mask all enemy intents for this display")
+    cli.add_argument("stamp", nargs="?")
+    cli.add_argument("index", nargs="?", help="menu index, end, or card:INDEX:NAME")
+    args = cli.parse_args()
+    if (args.stamp is None) != (args.index is None):
+        cli.error("Supply both the displayed stamp and the menu index")
+    import play
+    import g
+    obs = play.get(ready=True)
+    if args.stamp is not None:
+        play.apply(obs, resolve(obs, args.stamp, args.index))
+        obs = play.get(ready=True)
+    view = public_view(obs, args.hide_intents)
+    g.compact(view)
+    if view["frame"].get("reason"):
+        print("reason", view["frame"]["reason"])
+    for line in hand_effects(view):
+        print(line)
+    print("stamp", key(obs), "ready", obs["control"]["ready"])
+    for line in labels(view["frame"]):
+        print(line)
+
+
+if __name__ == "__main__":
+    main()

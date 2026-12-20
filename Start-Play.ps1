@@ -1,0 +1,109 @@
+#requires -Version 7.4
+param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly)
+$ErrorActionPreference='Stop'
+if(!$GameDir){
+    $steam=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+    if($steam){
+        $libraries=@($steam)
+        $vdf=Join-Path $steam 'steamapps/libraryfolders.vdf'
+        if(Test-Path -LiteralPath $vdf){
+            foreach($line in Get-Content -LiteralPath $vdf){
+                if($line -match '"path"\s+"([^"]+)"'){$libraries+=$Matches[1].Replace('\\','\')}
+            }
+        }
+        foreach($library in $libraries){
+            $candidate=Join-Path $library 'steamapps/common/Slay the Spire 2'
+            if(Test-Path -LiteralPath (Join-Path $candidate 'SlayTheSpire2.exe')){$GameDir=$candidate;break}
+        }
+    }
+}
+if(!$GameDir){throw 'Game unavailable. Set STS2_GAME_DIR or supply -GameDir.'}
+$steamGame=(Resolve-Path -LiteralPath $GameDir).Path
+$mods=@()
+$names=@('Sts2ModelPlayer')
+foreach($folder in $ModDir){
+    $item=Get-Item -LiteralPath $folder
+    if(!$item.PSIsContainer -or !(Get-ChildItem -LiteralPath $item.FullName -File -Filter '*.json')){throw 'Each mod directory must contain its manifest.'}
+    if($item.Name -in $names){throw 'Use separate folders with unique names for each mod.'}
+    $names+=$item.Name
+    $mods+=$item
+}
+$client=Join-Path $PSScriptRoot 'client'
+$meta=Join-Path $client 'session.json'
+$version=(Get-Content -LiteralPath "$steamGame\release_info.json" -Raw|ConvertFrom-Json).version
+if($version -ne 'v0.115.0'){throw "Expected v0.115.0, got $version"}
+foreach($f in @("$steamGame\SlayTheSpire2.exe","$steamGame\data_sts2_windows_x86_64\sts2.dll","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.dll","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.json")){
+ if(!(Test-Path -LiteralPath $f -PathType Leaf)){throw "Missing $f"}
+}
+python -c "import sys;assert sys.version_info>=(3,10)"
+if($LASTEXITCODE){throw 'Python 3.10+ required'}
+if($CheckOnly){Write-Output "OK: $version, game and mod files, Python";return}
+if(!$ContinueIsolated -and !$Character){throw 'Supply -Character with a character ID.'}
+if($ContinueIsolated -and ($ModDir.Count -or $Character)){throw 'Resume uses the original character and mods.'}
+if($ContinueIsolated){
+ $info=Get-Content -LiteralPath $meta -Raw|ConvertFrom-Json
+ $profile=$info.profile
+ if($profile -notmatch '^Agent115-[a-f0-9]{32}$'){throw 'Invalid profile'}
+ $seed=$info.seed
+ $Character=$info.character
+}else{
+ if(Test-Path -LiteralPath $meta){throw 'Session already exists. Extract a fresh copy for another run.'}
+ $profile='Agent115-'+[guid]::NewGuid().ToString('N')
+ $seed=-join (1..8|ForEach-Object {Get-Random -InputObject ('ABCDEFGHJKLMNPQRSTUVWXYZ23456789'.ToCharArray())})
+}
+$runtime=Join-Path (Split-Path (Split-Path $steamGame)) "STS2Play-Isolated\$profile"
+if($ContinueIsolated -and !(Test-Path -LiteralPath "$runtime\mods\Sts2ModelPlayer")){throw 'Original runtime unavailable.'}
+$exe=Join-Path $runtime 'SlayTheSpire2.exe'
+$saveRoot = Join-Path $env:APPDATA "$profile\default\1"
+$activeSaves = Join-Path $saveRoot 'modded\profile1\saves'
+$continueSave = Join-Path $activeSaves 'current_run.save'
+if (!$ContinueIsolated -and ((Test-Path -LiteralPath $continueSave) -or (Test-Path -LiteralPath (Join-Path $client 'manual-trajectory.jsonl')))) {
+    throw 'This run folder already has a save or a trajectory. Preserve it before starting another run.'
+}
+if (Get-NetTCPConnection -LocalPort 18276 -State Listen -ErrorAction SilentlyContinue) { throw 'Playtest bridge port is already in use' }
+New-Item -ItemType Directory -Path $runtime, $activeSaves -Force | Out-Null
+foreach ($file in Get-ChildItem -LiteralPath $steamGame -File | Where-Object Extension -in '.exe','.dll','.pck') {
+    $destination = Join-Path $runtime $file.Name
+    if (!(Test-Path -LiteralPath $destination)) { New-Item -ItemType HardLink -Path $destination -Target $file.FullName | Out-Null }
+}
+$data = 'data_sts2_windows_x86_64'
+if (!(Test-Path -LiteralPath (Join-Path $runtime $data))) {
+    New-Item -ItemType Junction -Path (Join-Path $runtime $data) -Target (Join-Path $steamGame $data) | Out-Null
+}
+Copy-Item -LiteralPath (Join-Path $steamGame 'release_info.json') -Destination $runtime -Force
+
+if(!$ContinueIsolated){
+    $modRoot=New-Item -ItemType Directory -Path "$runtime/mods" -Force
+    foreach($mod in $mods){Copy-Item -LiteralPath $mod.FullName -Destination $modRoot.FullName -Recurse}
+}
+$dir=New-Item -ItemType Directory "$runtime\mods\Sts2ModelPlayer" -Force
+Copy-Item -LiteralPath "$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.json","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.dll" -Destination $dir
+if(!$ContinueIsolated){@{profile=$profile;seed=$seed;character=$Character}|ConvertTo-Json|Set-Content -LiteralPath $meta}
+if(Test-Path -LiteralPath "$client\stop-test"){throw 'Rename the client/stop-test marker before resuming.'}
+if ($ContinueIsolated -and !(Test-Path -LiteralPath $continueSave)) {
+    throw 'There is no active save in this isolated test folder'
+}
+'{"language":"zhs","mod_settings":{"mods_enabled":true},"seen_ea_disclaimer":true,"fullscreen":false,"window_size":{"X":1280,"Y":720}}' | Set-Content -LiteralPath (Join-Path $saveRoot 'settings.save') -Encoding utf8NoBOM
+@('[application]','config/use_custom_user_dir=true',('config/custom_user_dir_name="{0}"' -f $profile),'','[threading]','worker_pool/max_threads=2') | Set-Content -LiteralPath (Join-Path $runtime 'override.cfg') -Encoding utf8NoBOM
+$log = Join-Path $client 'trial.log'
+$argsForGame = @('--force-steam','off','--log-file',('"{0}"' -f $log),'--rendering-method','gl_compatibility','--max-fps','30','--windowed','--resolution','1280x720')
+if ($ContinueIsolated) { $argsForGame += '--agent-a10-resume' }
+else { $argsForGame += @('--agent-a10',"--fullrun-seed=$seed") }
+if ($Headless) { $argsForGame += @('--headless','--time-scale','4') }
+$stop = Join-Path $client 'stop-test'
+$started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment @{ STS2_PLAY_CHARACTER=$Character; STS2_MODEL_PLAYER_PORT='18276'; STS2_MODEL_PLAYER_MIN_INTERVAL_MS='0' } -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
+try {
+    $started.PriorityClass='BelowNormal'
+    Set-Content -LiteralPath (Join-Path $client 'pid.txt') -Value $started.Id -Encoding ascii
+    $started.Id
+    $deadline = [DateTime]::UtcNow.AddMinutes(150)
+    while (!$started.WaitForExit(2000) -and !(Test-Path -LiteralPath $stop)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The isolated playtest reached its time limit' }
+    }
+} finally {
+    if (!$started.HasExited -and (!$started.CloseMainWindow() -or !$started.WaitForExit(6000))) {
+        $started.Kill()
+        if (!$started.WaitForExit(5000)) { throw 'The isolated game did not exit' }
+    }
+    "Game $($started.Id) exited with code $($started.ExitCode)"
+}

@@ -1,0 +1,477 @@
+using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
+using System.Reflection;
+using System.Text.Json.Serialization;
+using MegaCrit.Sts2.Core.CardSelection;
+using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Context;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Combat;
+using MegaCrit.Sts2.Core.Nodes.Rooms;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
+using MegaCrit.Sts2.Core.Runs;
+
+namespace STS2AIAgent.Game;
+
+internal sealed record BridgeOption(string id, object command, [property: JsonIgnore] ActionRequest Native);
+
+internal sealed class BridgeFrame
+{
+    public string screen { get; set; } = "UNKNOWN";
+    public string reason { get; set; } = "waiting_for_game";
+    public bool navigation { get; set; }
+    public Dictionary<string, object?>? raw { get; set; }
+    public List<BridgeOption> options { get; } = new();
+    // Identity guards are trusted control metadata, NEVER actor features.
+    [JsonIgnore] public object? RunIdentity { get; set; }
+    [JsonIgnore] public object? CombatIdentity { get; set; }
+    [JsonIgnore] public List<object> Identities { get; } = new();
+
+    public void Add(string semantic, string native, object? args = null,
+        int? option = null, int? card = null, int? target = null)
+    {
+        options.Add(new($"choice-{options.Count}", new { cmd = "action", action = semantic, args = args ?? new { } },
+            new ActionRequest { action = native, option_index = option, card_index = card, target_index = target }));
+    }
+}
+
+internal static partial class GameStateService
+{
+    public static object? BridgeShopExitRoom { get; set; }
+    public static object? BridgeSkippedCardRoom { get; set; }
+    public static bool IsLocalPlayPhase => LocalContext.GetMe(CombatManager.Instance.DebugOnlyGetState())
+        ?.PlayerCombatState?.Phase == PlayerTurnPhase.Play;
+
+    internal static NCardBundle[] VisibleBundles(NChooseABundleSelectionScreen screen) =>
+        screen.GetNode<Godot.Control>("%BundleRow").GetChildren().OfType<NCardBundle>()
+            .Where(bundle => bundle.IsVisibleInTree() && bundle.Hitbox.IsEnabled).ToArray();
+
+    // A fresh whitelist, not the upstream agent_view (which includes the run seed).
+    public static BridgeFrame BuildBridgeFrame()
+    {
+        var frame = new BridgeFrame();
+        var run = RunManager.Instance.DebugOnlyGetState();
+        var screen = ActiveScreenContext.Instance.GetCurrentScreen();
+        var combat = CombatManager.Instance.DebugOnlyGetState();
+        frame.RunIdentity = run;
+        frame.CombatIdentity = CombatManager.Instance.IsInProgress ? combat : null;
+        frame.screen = screen is NChooseABundleSelectionScreen ? "CARD_BUNDLE" : ResolveScreen(screen);
+        if (screen != null) frame.Identities.Add(screen);
+        if (run == null) return frame;
+        if (RunManager.Instance.NetService.Type != NetGameType.Singleplayer)
+        {
+            frame.reason = "unsupported_multiplayer_or_replay";
+            return frame;
+        }
+        if (GetOpenModal() != null)
+        {
+            frame.reason = "manual_modal_required";
+            return frame;
+        }
+        if (screen is NCrystalSphereScreen sphere)
+        {
+            var game = (MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame)typeof(NCrystalSphereScreen).GetField("_entity", BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(sphere)!;
+            frame.screen="SPHERE";
+            frame.raw=new(){["left"]=game.DivinationCount,["size"]=game.GridSize.ToString(),["tool"]=game.CrystalSphereTool.ToString()};
+            if(game.IsFinished){
+                var b=sphere.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NProceedButton>("%ProceedButton");
+                if(b.IsEnabled && b.IsVisibleInTree()) frame.Add("finish_sphere","finish_sphere");
+            }else foreach(var c in sphere.GetNode<Godot.Control>("%Cells").GetChildren().OfType<NCrystalSphereCell>())
+            {
+                if(c.Entity.IsHidden && c.IsEnabled && c.IsVisibleInTree()){
+                    int i=c.Entity.X*100+c.Entity.Y;
+                    frame.Add("scry","scry",new {x=c.Entity.X,y=c.Entity.Y},option:i);
+                }
+            }
+            if(frame.options.Count>0)frame.reason="decision_available";
+            return frame;
+        }
+        if (frame.screen is "MAIN_MENU" or "CHARACTER_SELECT" or "CARDS_VIEW" or "UNKNOWN")
+        {
+            frame.reason = "manual_or_unsupported_screen";
+            return frame;
+        }
+        var player = LocalContext.GetMe(run);
+        if (player == null || player.Creature.IsDead || frame.screen == "GAME_OVER")
+        {
+            frame.reason = "run_finished_or_player_unavailable";
+            return frame;
+        }
+        var pcs = player.PlayerCombatState;
+        var enemies = combat?.Enemies.Where(e => e.IsAlive).ToList() ?? new List<Creature>();
+        var raw = new Dictionary<string, object?>
+        {
+            ["decision"] = "waiting",
+            ["context"] = new {
+                act = run.CurrentActIndex + 1, floor = run.ActFloor,
+                ascension = run.AscensionLevel, room_type = run.CurrentRoom?.RoomType.ToString(),
+                round = combat?.RoundNumber ?? 0, energy = pcs?.Energy ?? 0,
+                max_energy = pcs?.MaxEnergy ?? player.MaxEnergy, stars = pcs?.Stars ?? 0,
+                boss = new { id = run.Act.BossEncounter?.Id.Entry },
+            },
+            ["player"] = new {
+                id = player.Character.Id.ToString(), name = player.Character.Id.Entry,
+                hp = player.Creature.CurrentHp, max_hp = player.Creature.MaxHp,
+                block = player.Creature.Block, gold = player.Gold,
+                powers = PublicPowers(player.Creature),
+                deck = player.Deck.Cards.Select((c, i) => PublicCard(c, i)).ToArray(),
+                deck_size = player.Deck.Cards.Count,
+                relics = player.Relics.Select(r => new {
+                    id = r.Id.ToString(), name = r.Id.Entry,
+                    counter = r.ShowCounter ? (int?)r.DisplayAmount : null,
+                    vars = r.DynamicVars.ToDictionary(v => v.Key, v => v.Value.BaseValue),
+                }).ToArray(),
+                potions = player.PotionSlots.Select((p, i) => (p, i))
+                    .Where(t => t.p != null).Select(t => new {
+                        id = t.p!.Id.ToString(), name = t.p.Id.Entry, index = t.i,
+                        can_use = CanUsePotionAtIndex(screen, combat, run, t.i),
+                        target_type = t.p.TargetType.ToString(),
+                        vars = t.p.DynamicVars.ToDictionary(v => v.Key, v => v.Value.BaseValue),
+                    }).ToArray(),
+            },
+        };
+        // Keep draw composition but canonicalize BEFORE it crosses the HTTP boundary.
+        raw["draw_pile_count"] = pcs?.DrawPile.Cards.Count ?? 0;
+        raw["draw_pile_public"] = pcs?.DrawPile.Cards.GroupBy(c => c.Id.ToString())
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .SelectMany(g => Enumerable.Repeat(new { id = g.Key }, g.Count())).ToArray();
+        raw["discard_pile"] = pcs?.DiscardPile.Cards.Select((c, i) => PublicCard(c, i)).ToArray();
+        raw["exhaust_pile"] = pcs?.ExhaustPile.Cards.Select((c, i) => PublicCard(c, i)).ToArray();
+        frame.raw = raw;
+        if (screen is NChooseABundleSelectionScreen bundleScreen)
+        {
+            raw["decision"] = "card_bundle";
+            var bundles = VisibleBundles(bundleScreen);
+            raw["bundles"] = bundles.Select((bundle, i) => new
+            {
+                index = i,
+                cards = bundle.Bundle.Select((card, cardIndex) => PublicCard(card, cardIndex)).ToArray(),
+            }).ToArray();
+            for (int i = 0; i < bundles.Length; i++)
+            {
+                frame.Identities.Add(bundles[i]);
+                frame.Add("preview_bundle", "preview_bundle", new { bundle_index = i }, option: i);
+            }
+            foreach (var (action, path) in new[] {
+                ("confirm_bundle", "%Confirm"), ("cancel_bundle", "%Cancel"), ("skip_bundle", "%SkipButton"),
+            })
+            {
+                var button = bundleScreen.GetNode<MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl>(path);
+                if (button.IsVisibleInTree() && button.IsEnabled)
+                    frame.Add(action, action);
+            }
+            frame.reason = frame.options.Count > 0 ? "decision_available" : "waiting_for_card_bundle";
+            return frame;
+        }
+        if (NTargetManager.Instance is { IsInSelection: true } targeting)
+        {
+            frame.screen = "TARGET_SELECTION";
+            raw["decision"] = "choose_target";
+            var targets = BridgeTargetCandidates(targeting);
+            raw["enemies"] = targets.Select(n => new { id = n.Entity.ModelId.ToString(), hp = n.Entity.CurrentHp }).ToArray();
+            for (int i = 0; i < targets.Length; i++)
+            {
+                frame.Identities.Add(targets[i]);
+                frame.Add("choose_target", "bridge_choose_target", new { target_index = i }, option: i);
+            }
+            frame.Add("cancel_target", "bridge_cancel_target");
+            frame.reason = "decision_available";
+            return frame;
+        }
+
+        var isSelectionScreen = screen is NCardGridSelectionScreen or NChooseACardSelectionScreen
+            || TryGetCombatHandSelection(screen, out _);
+        var selected = isSelectionScreen ? BuildSelectionPayload(screen) : null;
+        if (frame.screen == "CARD_SELECTION" && !isSelectionScreen && screen is not NCardRewardSelectionScreen)
+        {
+            frame.reason = "unsupported_selector";
+            return frame;
+        }
+        if (selected != null)
+        {
+            var prefs = screen?.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(screen) as CardSelectorPrefs?;
+            if (TryGetCombatHandSelection(screen, out var selectingHand))
+                prefs = TryGetCombatHandSelectionPrefs(selectingHand!);
+            var minimum = prefs?.MinSelect ?? (selected.kind.StartsWith("combat_hand") ? selected.min_select : 1);
+            var maximum = prefs?.MaxSelect ?? (selected.kind.StartsWith("combat_hand") ? selected.max_select : 1);
+            var selectedCards = screen?.GetType().GetField("_selectedCards", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(screen);
+            var selectedCount = selectedCards?.GetType().GetProperty("Count")?.GetValue(selectedCards) as int? ?? selected.selected_count;
+            var chosenDeckCards = screen is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NDeckUpgradeSelectScreen or NCombatPileCardSelectScreen ? selectedCards as HashSet<CardModel> : null;
+            bool fixedDeckSelection = chosenDeckCards != null && minimum == maximum;
+            bool optionalGrid = screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen) && minimum == 0 && maximum >= 1;
+            if ((minimum != 1 || maximum != 1 || selectedCount != 0)
+                && !fixedDeckSelection && !optionalGrid && !selected.kind.StartsWith("combat_hand"))
+            {
+                frame.reason = "unsupported_multi_card_or_pending_selection";
+                return frame;
+            }
+            if (selected.kind.StartsWith("combat_hand") && CanConfirmSelection(screen))
+                frame.Add("confirm_selection", "confirm_selection");
+            if (optionalGrid && screen is NCardGridSelectionScreen optional
+                && optional.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("%Confirm") is { IsEnabled: true })
+                frame.Add("confirm_selection", "confirm_selection");
+            var holders = GetDeckSelectionOptions(screen);
+            raw["decision"] = "card_select";
+            raw["cards"] = holders.Select((h, i) => PublicCard(h.CardModel!, i)).ToArray();
+            raw["min_select"] = minimum;
+            raw["max_select"] = maximum;
+            raw["selected_count"] = selectedCount;
+            raw["can_skip"] = optionalGrid;
+            raw["selection_context"] = new {
+                purpose = prefs?.Prompt?.LocEntryKey switch {
+                    "TO_UPGRADE" => "upgrade", "TO_TRANSFORM" => "transform", "TO_ENCHANT" => "enchant",
+                    "TO_REMOVE" => "remove", "TO_DISCARD" => "discard", "TO_EXHAUST" => "exhaust",
+                    _ => selected.kind.Contains("upgrade") ? "upgrade" : selected.kind.Contains("transform") ? "transform" :
+                        selected.kind.Contains("enchant") ? "enchant" : CombatManager.Instance.IsInProgress ? "combat_choice" : "unknown",
+                },
+                source_zone = selected.kind.StartsWith("combat_hand") ? "hand" :
+                    selected.kind.StartsWith("deck_") ? "deck" : "unknown",
+                source_id = "unknown", min_select = minimum, max_select = maximum,
+                can_skip = optionalGrid, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
+            };
+            for (var i = 0; i < holders.Count; i++)
+            {
+                frame.Identities.Add(holders[i].CardModel!);
+                if (chosenDeckCards?.Contains(holders[i].CardModel!) != true)
+                    frame.Add("select_cards", "select_deck_card", new { indices = i.ToString() }, option: i);
+            }
+        }
+        else if (CanEndTurn(screen, combat))
+        {
+            if (RunManager.Instance.ActionExecutor.CurrentlyRunningAction != null)
+            {
+                frame.reason = "waiting_for_action_queue";
+                return frame;
+            }
+            raw["decision"] = "combat_play";
+            raw["hand"] = pcs!.Hand.Cards.Select((c, i) => PublicCard(c, i, enemies)).ToArray();
+            raw["enemies"] = enemies.Select((e, i) => new {
+                instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
+                max_hp = e.MaxHp, block = e.Block, is_hittable = e.IsHittable,
+                powers = PublicPowers(e), current_move = e.Monster?.NextMove?.Id,
+                intents = BuildEnemyIntentPayloads(e).Select(intent => new {
+                    type = intent.intent_type, damage = intent.total_damage, hits = intent.hits,
+                }).ToArray(),
+                public_move_history = e.Monster?.MoveStateMachine?.StateLog
+                    .Where(s => s.IsMove).Select(s => s.Id).ToArray(),
+            }).ToArray();
+            frame.Identities.AddRange(pcs.Hand.Cards);
+            frame.Identities.AddRange(enemies);
+            for (var i = 0; i < pcs.Hand.Cards.Count; i++)
+            {
+                var c = pcs.Hand.Cards[i];
+                if (!c.CanPlay(out _, out _) || !IsCardTargetSupported(c)) continue;
+                if (c.TargetType == TargetType.AnyEnemy)
+                {
+                    var nativeTargets = GetCardTargetIndices(combat!, c);
+                    for (var j = 0; j < enemies.Count; j++)
+                    {
+                        var nativeIndex = combat!.Enemies.ToList().IndexOf(enemies[j]);
+                        if (nativeTargets.Contains(nativeIndex))
+                            frame.Add("play_card", "play_card", new { card_index = i, target_index = j }, card: i, target: nativeIndex);
+                    }
+                }
+                else if (!CardRequiresTarget(c))
+                    frame.Add("play_card", "play_card", new { card_index = i }, card: i);
+            }
+            foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
+            {
+                if (potion == null || !CanUsePotionAtIndex(screen, combat, run, i)) continue;
+                if (potion.TargetType == TargetType.AnyEnemy)
+                {
+                    for (var j = 0; j < enemies.Count; j++)
+                        if (enemies[j].IsHittable)
+                            frame.Add("use_potion", "use_potion", new { potion_index = i, target_index = j },
+                                option: i, target: combat!.Enemies.ToList().IndexOf(enemies[j]));
+                }
+                else if (!PotionRequiresTarget(combat, potion))
+                    frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
+            }
+            frame.Add("end_turn", "end_turn");
+        }
+        else if (CanChooseRewardCard(screen))
+        {
+            raw["decision"] = "card_reward";
+            var cards = GetCardRewardOptions(screen);
+            raw["cards"] = cards.Select((h, i) => PublicCard(h.CardModel!, i)).ToArray();
+            raw["can_skip"] = CanSkipRewardCards(screen);
+            for (var i = 0; i < cards.Count; i++)
+            {
+                frame.Identities.Add(cards[i].CardModel!);
+                frame.Add("select_card_reward", "choose_reward_card", new { card_index = i }, option: i);
+            }
+            if (CanSkipRewardCards(screen)) frame.Add("skip_card_reward", "skip_reward_cards");
+        }
+        else if (CanChooseMapNode(screen, run))
+        {
+            var map = BuildMapPayload(screen, run)!;
+            raw["decision"] = "map_select";
+            raw["choices"] = map.available_nodes.Select(n => new { col = n.col, row = n.row, type = n.node_type }).ToArray();
+            raw["map"] = new {
+                current_coord = map.current_node,
+                rows = map.nodes.GroupBy(n => n.row).OrderBy(g => g.Key).Select(g => g.Select(n => new {
+                    col = n.col, row = n.row, type = n.node_type,
+                    children = n.children, visited = n.visited, current = n.is_current,
+                }).ToArray()).ToArray(),
+                boss = map.nodes.Where(n => n.is_boss).Select(n => new { col = n.col, row = n.row, type = n.node_type }).FirstOrDefault(),
+            };
+            foreach (var n in map.available_nodes)
+                frame.Add("select_map_node", "choose_map_node", new { col = n.col, row = n.row }, option: n.index);
+        }
+        else if (CanChooseEventOption(screen))
+        {
+            var evt = BuildEventPayload(screen)!;
+            raw["decision"] = "event_choice";
+            raw["event_name"] = evt.event_id;
+            raw["options"] = evt.options;
+            foreach (var o in evt.options.Where(o => !o.is_locked))
+                if (!(o.text_key.Contains("TEZCATARA", StringComparison.OrdinalIgnoreCase)
+                    && o.text_key.Contains("STORYBOOK", StringComparison.OrdinalIgnoreCase)))
+                    frame.Add("choose_option", "choose_event_option", new { option_index = o.index }, option: o.index);
+        }
+        else if (CanChooseRestOption(screen))
+        {
+            var rest = BuildRestPayload(screen)!;
+            raw["decision"] = "rest_site";
+            raw["options"] = rest.options;
+            foreach (var o in rest.options.Where(o => o.is_enabled))
+                frame.Add("choose_option", "choose_rest_option", new { option_index = o.index }, option: o.index);
+        }
+        else if (GetMerchantInventoryScreen(screen)?.IsOpen == true)
+        {
+            var shop = BuildShopPayload(screen)!;
+            raw["decision"] = "shop";
+            var entries = GetMerchantCardEntries(screen).ToList();
+            raw["cards"] = shop.cards.Select(c => {
+                var card = entries[c.index].CreationResult?.Card;
+                var row = card != null ? PublicCard(card, c.index) : new Dictionary<string, object?> { ["id"] = c.card_id, ["index"] = c.index };
+                row["card_cost"] = row.GetValueOrDefault("cost");
+                row["cost"] = c.price;
+                row["is_stocked"] = c.is_stocked;
+                row["on_sale"] = c.on_sale;
+                return row;
+            }).ToArray();
+            raw["relics"] = shop.relics.Select(r => new { index = r.index, id = "RELIC." + r.relic_id, cost = r.price, is_stocked = r.is_stocked }).ToArray();
+            raw["potions"] = shop.potions.Select(p => new { index = p.index, id = "POTION." + p.potion_id, cost = p.price, is_stocked = p.is_stocked }).ToArray();
+            raw["card_removal_cost"] = shop.card_removal?.available == true && !shop.card_removal.used ? (int?)shop.card_removal.price : null;
+            foreach (var c in shop.cards.Where(c => c.is_stocked && c.enough_gold))
+                frame.Add("buy_card", "buy_card", new { card_index = c.index }, option: c.index);
+            foreach (var r in shop.relics.Where(r => r.is_stocked && r.enough_gold))
+                frame.Add("buy_relic", "buy_relic", new { relic_index = r.index }, option: r.index);
+            if (player.PotionSlots.Any(p => p == null))
+                foreach (var p in shop.potions.Where(p => p.is_stocked && p.enough_gold))
+                    frame.Add("buy_potion", "buy_potion", new { potion_index = p.index }, option: p.index);
+            if (shop.card_removal?.available == true && !shop.card_removal.used && shop.card_removal.enough_gold)
+                frame.Add("remove_card", "remove_card_at_shop");
+            if (CanCloseShopInventory(screen)) frame.Add("leave_room", "close_shop_inventory");
+        }
+        else
+        {
+            frame.navigation = true;
+            var rewards = BuildRewardPayload(screen);
+            var chest = BuildChestPayload(screen);
+            var fullPotionSlots = player.PotionSlots.All(p => p != null);
+            var blockedPotion = fullPotionSlots ? rewards?.rewards.FirstOrDefault(r => r.reward_type == "Potion") : null;
+            if (blockedPotion != null)
+                raw["blocked_potion"] = blockedPotion.description;
+            // Mechanical navigation only. We never auto-pick a card, event or multi-relic offer.
+            if (ReferenceEquals(BridgeSkippedCardRoom, run.CurrentRoom) && rewards?.can_proceed == true)
+                frame.Add("ui_proceed_rewards", "leave_pending_rewards");
+            else if (rewards?.rewards.FirstOrDefault(r => r.claimable && (!fullPotionSlots || r.reward_type != "Potion")) is { } reward)
+            {
+                raw["navigation_reward_type"] = reward.reward_type;
+                frame.Add("ui_claim_reward", "claim_reward", option: reward.index);
+            }
+            else if (blockedPotion != null && rewards?.can_proceed == true)
+            {
+                frame.Add("ui_proceed_rewards", "leave_pending_rewards");
+                foreach (var (potion, index) in player.PotionSlots.Select((p, i) => (p, i)))
+                    if (potion != null && CanDiscardPotionAtIndex(run, index))
+                        frame.Add("discard_potion", "discard_potion", new { potion_index = index }, option: index);
+            }
+            else if (rewards?.rewards.Length > 0)
+                frame.reason = "manual_unclaimable_reward";
+            else if (rewards?.can_proceed == true && CanCollectRewardsAndProceed(screen))
+                frame.Add("ui_proceed_rewards", "proceed_rewards_only");
+            else if (CanOpenChest(screen)) frame.Add("ui_open_chest", "open_chest");
+            else if (chest?.relic_options.Length == 1 && CanChooseTreasureRelic(screen))
+                frame.Add("ui_claim_chest_relic", "choose_treasure_relic", option: chest.relic_options[0].index);
+            else if (chest?.relic_options.Length > 1 && !chest.has_relic_been_claimed)
+                frame.reason = "unsupported_relic_choice";
+            else if (CanOpenShopInventory(screen) && !ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom))
+                frame.Add("ui_open_shop", "open_shop_inventory");
+            else if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
+            raw["decision"] = "navigation";
+        }
+        if (frame.options.Count > 0) frame.reason = "decision_available";
+        else if (frame.reason == "waiting_for_game") frame.reason = "waiting_or_unsupported_screen";
+        return frame;
+    }
+
+    internal static NCreature[] BridgeTargetCandidates(NTargetManager picker) =>
+        NCombatRoom.Instance?.CreatureNodes
+            .Where(n => n.IsVisibleInTree() && n.Entity.IsHittable && picker.AllowedToTargetNode(n))
+            .ToArray() ?? [];
+
+    internal static HashSet<CardModel>? BridgeDeckSelectedCards(NCardGridSelectionScreen screen) =>
+        screen.GetType().GetField("_selectedCards", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(screen) as HashSet<CardModel>;
+
+    internal static bool BridgeDeckSelectionIsPartial(NCardGridSelectionScreen screen) =>
+        screen.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(screen) is CardSelectorPrefs { MaxSelect: > 1 } prefs
+        && BridgeDeckSelectedCards(screen) is { } cards && cards.Count < prefs.MaxSelect;
+
+    private static object[] PublicPowers(Creature creature) => creature.Powers.Select(p => (object)new {
+        id = p.Id.ToString(), name = p.Id.Entry, amount = p.Amount,
+    }).ToArray();
+
+    private static Dictionary<string, object?> PublicCard(CardModel card, int index, List<Creature>? targets = null)
+    {
+        var result = new Dictionary<string, object?> {
+            ["id"] = card.Id.ToString(), ["index"] = index, ["name"] = card.Title,
+            ["cost"] = card.EnergyCost.GetResolved(), ["star_cost"] = Math.Max(0, card.GetStarCostWithModifiers()),
+            ["type"] = card.Type.ToString(), ["rarity"] = card.Rarity.ToString(),
+            ["target_type"] = card.TargetType.ToString(), ["upgraded"] = card.IsUpgraded,
+            ["keywords"] = card.Keywords.Where(k => k != CardKeyword.None).Select(k => k.ToString()).ToArray(),
+            ["stats"] = card.DynamicVars.ToDictionary(v => v.Key.ToLowerInvariant(), v => v.Value.BaseValue),
+            ["can_play"] = targets != null && card.CanPlay(out _, out _) && IsCardTargetSupported(card),
+            ["runtime_specs"] = Sts2ModelPlayer.RuntimeEffectProjection.Build(card),
+        };
+        try { result["description"] = card.Description.GetRawText(); }
+        catch { result["description"] = ""; }
+        if (card.Enchantment != null) {
+            result["enchantment"] = card.Enchantment.Id.ToString();
+            result["enchantment_amount"] = card.Enchantment.Amount;
+        }
+        if (card.Affliction != null) {
+            result["affliction"] = card.Affliction.Id.ToString();
+            result["affliction_amount"] = card.Affliction.Amount;
+        }
+        if (targets != null)
+        {
+            // Clone display variables: observing must not leave the GUI preview on another target.
+            Dictionary<string, decimal> Preview(Creature? target) {
+                var vars = card.DynamicVars.Clone(card);
+                card.UpdateDynamicVarPreview(CardPreviewMode.Normal, target, vars);
+                return vars.Where(v => v.Key.Contains("Damage", StringComparison.OrdinalIgnoreCase)
+                    || v.Key.Contains("Block", StringComparison.OrdinalIgnoreCase))
+                    .ToDictionary(v => v.Key.ToLowerInvariant(), v => v.Value.PreviewValue);
+            }
+            try {
+                result["preview_stats"] = Preview(null);
+                result["preview_by_target"] = targets.Select((t, i) => new { enemy_index = i, stats = Preview(t) }).ToArray();
+            }
+            catch {
+                // Modded variables may lack a preview implementation. Report, do not fabricate.
+                result["preview_unavailable"] = true;
+            }
+        }
+        return result;
+    }
+}

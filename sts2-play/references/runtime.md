@@ -1,0 +1,58 @@
+# 接入与存档
+
+## 启动
+
+从当前目录、技能上一级或环境变量 `STS2_PLAY_HOME` 定位完整工具包。读包根目录的 README.md，确认有 Start-Play.ps1、client 和 mods。单独安装技能时需要另备可用的工具包。先检查目标游戏版本、角色内部 ID 和模组依赖。新局用干净副本，已有 session.json 时先确认是否应续局。
+
+在包根目录运行 `./Start-Play.ps1 -CheckOnly`，再根据 README.md 启动一次。保留启动终端，记下 client/pid.txt 的进程号。核对 client/trial.log 中的角色列表、实际进阶、种子和首个可操作画面。不要输出连接凭证。脚本限定标准单人 A10，支持可见窗口和无窗口运行。两种方式均由游戏引擎结算。
+
+遇到额外按钮，先核对原生界面的解锁、就绪、目标、选择弹窗和结算时点。桥接有缺口时只改隔离副本。把可见资源、当前可用动作和实际目标写入观察与版本校验，调用模组自身的操作入口，保留行动队列与合法性校验。不要直接改资源、发奖励或调内部结算来代替点击。只对目标模组加载适配，其他角色不依赖该程序集。看不到按钮时检查加载、角色、解锁、是否处于玩家行动阶段及是否有待确认弹窗。
+
+## 观察和发送
+
+在包根目录另开终端。第一次只读取状态。后续命令都在 client 目录执行。
+
+~~~powershell
+Set-Location client
+python -X utf8 step.py
+~~~
+
+确认 ready 为 True。用刚刚显示的值替换下面的变量或示例，**每次只选一行**。带空格的单张选牌参数要完整加引号。单张选择可使用候选列表显示的全名或完整 ID，以当前选牌列表下标为准。
+
+~~~powershell
+python -X utf8 step.py $stamp $menuIndex
+python -X utf8 step.py $stamp end
+python -X utf8 step.py $stamp 'card:2:防御'
+~~~
+
+用 `python -X utf8 play.py` 查看当前详细局面和地图连线。追加 `deck` 看牌组、药水和遗物，`hand` 看当前手牌数值和逐目标预览，`piles` 看公开的牌堆构成。抽牌堆仅按公开信息使用。意图 damage 可能已经是总数，确认命中次数再算。
+
+客户端过滤已识别的隐藏意图。遇到未识别的遮蔽机制，观察和操作命令每次都加 `--hide-intents`，直到确认恢复可见。不要用招式 ID、历史列表、日志或派生数值反推隐藏动作。
+
+每次提交前重新检查 session、revision、当前公开局面和合法列表，任一变化都重新观察。只提交一个动作，输出后重新决策。menu[0] 可能是确认，menu[1] 才是 card[0]。检查实际 indices、费用、升级、附魔、目标、药水槽和选中数量。重复卡名不能代替具体实例。敌人死亡或抽牌后序号会变。不要把多个未验证的动作拼成命令。
+
+- 新版 step.py 按手牌下标列出 `affliction`，并提示昏眩和魂缚。自写精简界面可逐行打印 `step.hand_effects(view)`，其中 view 是过滤后的观察。标记范围包括当前不可打的牌，是否可打仍查 options。不要把 affliction_amount 当成剩余出牌次数，也别把能力的 amount 当成所有内部计数。桥接缺少公开计数时，按已发生的命中或出牌逐次记，无法确定就保留不确定性。
+- 卡面变量按名称匹配 stats，别把数值列表按出现顺序填回描述。比如先写获得拉伸再写抽牌，返回字段可能先列抽牌数。区分基础值、当前预览和实际变化。商店另分 card_cost（费用）与 cost（售价）。
+- step.py 的精简界面会截断长事件或遗漏部分选项。以最新 frame.options 和实际效果为准。step.py 对选牌按 indices 显示名称，确认和跳过仍是独立操作。
+- 多选每次用最新 options 中的 indices 对照 raw.cards。已选项消失后，菜单序号会移动，牌表也可能重排。重名时看升级、附魔和实例。每选一次核对已选项、剩余数量和确认条件。特殊按钮用语义、目标身份和本次 stamp 绑定，按钮消失时停止，不沿用旧序号。不要让连续命令自动采用中间未经检查的新 stamp。
+- pending、超时、HTTP 409 或界面过渡时重新观察并对照轨迹，不自动重发。已进入目标战斗就沿用当前局面，单次请求超时不记作读档。若卡在无合法动作，先查 frame.reason、界面、游戏日志和进程。桥接缺功能时优先修复本次副本。
+- 大批换牌后若停在 CARDS_VIEW、manual_or_unsupported_screen 且无选项，先确认是结果页还是仍待选牌。能正常关闭就关闭。确实卡死才按下文恢复，重连后检查同一房间、遗物、换牌前后牌组和剩余选项。选择已落盘就继续，不重复领取。仅当存档回到选择前才按原选择重做，记录哪些决定重复过、哪些信息已经看到。
+- 多组奖励先核对剩余组数。跳过一组后若只剩离开，先核对界面和桥接是否把“已跳过”记在整个房间上，避免误丢余下奖励。二次选目标后核对目标状态和弹窗，区分重放再次询问与点击未生效。取消不等于成功指定目标。
+- 有实时倒计时时先安排保命动作，长查询放在回合外。强制过回合后丢弃旧指令。转场、对白期间暂时没有合法动作时，先检查等待原因；敌人血量突变为极大值时核对其是否已退场或正在转阶段。
+
+## 恢复与退出
+
+先核对本局 session.json 和原生存档。下面的命令在 client 目录执行。仅在胜负结算后用 history 核实本局结果。
+
+~~~powershell
+$meta = Get-Content session.json -Raw | ConvertFrom-Json
+$save = Join-Path $env:APPDATA "$($meta.profile)/default/1/modded/profile1/saves"
+Test-Path -LiteralPath "$save/current_run.save"
+Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction SilentlyContinue
+~~~
+
+确需恢复时，先记录原因、当前局面和 manual-trajectory.jsonl 的行号。执行 `New-Item -ItemType File stop-test`，等启动器确认本次进程退出。给停止标记、pid.txt 和各日志加唯一编号留档，保留原 session.json 和轨迹。回包根目录用 `./Start-Play.ps1 -ContinueIsolated -Headless` 续局，沿用原角色和模组。窗口模式去掉 -Headless。重新连接新进程，核对当前房间和上次选择，再用新 stamp 操作。没有原生存档或已结算时不能重开冒充续局。
+
+胜负后继续处理尾声对话。GAME_OVER 也可能表示玩家暂不可用，不能单独作凭证。读取匹配种子的 .run JSON，核对 build_id、ascension、game_mode、win、was_abandoned、killed_by_encounter 和末层 player_stats。双王第二场的 context.boss 可能仍指向第一王。实战看当前可见敌人，复盘用 map_point_history 中对应房间的 rooms[].model_id 和 turns_taken 核实。
+
+保存匹配的战绩、手选轨迹、重打分界与简短复盘。完成后在 client 目录用 `New-Item stop-test -ItemType File` 通知启动脚本关闭，等会话退出并检查对应 PID。用户指定保留实例或只暂停时按其要求处理。

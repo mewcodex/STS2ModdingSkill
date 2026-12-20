@@ -1,0 +1,56 @@
+# 杀戮尖塔 2 · Agent 游玩工具包
+
+让能操作终端的 Agent 逐步选择路线、奖励和战斗动作，游戏负责结算。默认标准单人 A10、全解锁、随机新种子、少读档。可以玩原版角色，也可以加载自己安装的模组和依赖。包内不含游戏、第三方角色、模型或自动决策程序。
+
+[下载本分支 ZIP](https://github.com/mewcodex/STS2ModdingSkill/archive/refs/heads/sts2-play.zip) · [技能入口](sts2-play/SKILL.md) · [通用实战](sts2-play/references/general.md) · [模组上手](sts2-play/references/modded.md) · [操作和恢复](sts2-play/references/runtime.md)
+
+## 交给 Agent
+
+将完整工具包解压到可写目录，打开该目录，让 Agent 读取本页及 `sts2-play/SKILL.md`。可以直接说「用这里的游玩技能，开一局静默猎手，A10 少 SL，打完复盘」。
+
+在 Codex 中长期使用时，将 `sts2-play` 文件夹复制到个人技能目录。保留完整工具包，用 `STS2_PLAY_HOME` 指向包根目录，或直接在包根目录调用 `$sts2-play`。每局用一份干净副本。
+
+## 启动一局
+
+需要 Windows、PowerShell 7.4+、Python 3.10+ 和 Steam 版游戏 **v0.115.0**。预编译桥接已包含在包内。启动器自动查找 Steam 库，也可设置 `STS2_GAME_DIR` 或传入 `-GameDir`。需要能在 steamapps 下创建独立运行目录、硬链接和目录联接。
+
+在包根目录用 PowerShell 运行。第一行只检查环境，第二行实际启动游戏。去掉 `-Headless` 可在窗口中运行。
+
+~~~powershell
+./Start-Play.ps1 -CheckOnly
+./Start-Play.ps1 -Character SILENT -Headless
+~~~
+
+要玩模组角色，改用下面的启动命令。替换角色内部 ID 和各模组目录。每个目录应直接包含清单，目录名不能重复。只传入信任的模组和依赖，不要传整个游戏或创意工坊目录。
+
+~~~powershell
+./Start-Play.ps1 -Character CHARACTER_ID -ModDir @('./addons/dependency','./addons/character') -Headless
+~~~
+
+只加载桥接和显式指定的模组，使用独立存档。端口为本机回环地址的 18276。启动日志的 `Characters` 行列出已注册的角色。特殊按钮和自定义界面可能需要额外适配。
+
+## 操作和结束
+
+保留启动终端。等 `client/trial.log` 出现 `Started ascension=10` 后，在包根目录另开终端。
+
+~~~powershell
+Set-Location client
+python -X utf8 step.py
+~~~
+
+每步核对 `ready`、`stamp` 和当前菜单。普通动作使用菜单号，结束回合用 `end`，单张选牌用输出中的 `card:下标:全名`。详见[操作和恢复](sts2-play/references/runtime.md)。
+
+在 `client` 目录运行 `New-Item -ItemType File stop-test` 通知启动器关闭本次实例。启动器运行上限为 150 分钟。只在存在本局原生存档时续局，先归档停止标记，再从包根目录运行 `./Start-Play.ps1 -ContinueIsolated -Headless`。不要转发运行过的目录、连接凭证、存档或日志。
+
+## 重新构建桥接
+
+安装 .NET 9 SDK，设置 `STS2_GAME_DIR` 后从包根目录执行。只将本项目的 DLL 和清单放入包内的模组目录。
+
+~~~powershell
+dotnet build src -c Release
+if ($LASTEXITCODE) { throw 'Build failed' }
+Copy-Item src/bin/Release/net9.0/Sts2ModelPlayer.dll mods/Sts2ModelPlayer/
+Copy-Item src/Sts2ModelPlayer.json mods/Sts2ModelPlayer/
+~~~
+
+[桥接源码](src) · [来源说明](NOTICE.md) · [许可](LICENSE)
