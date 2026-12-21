@@ -1,5 +1,6 @@
 """Inspect and send explicitly chosen actions to the isolated game's bridge."""
 import json
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -30,10 +31,33 @@ def request(path, payload=None):
         raise RuntimeError(f"{path} HTTP {error.code}: {error.read().decode()}") from None
 
 
+def _remember_ready(obs):
+    """Preserve the first ready timestamp across CLI invocations and state rereads."""
+    if not obs["control"].get("ready"):
+        return
+    now = time.time()
+    ctrl = obs["control"]
+    identity = [ctrl["session"], ctrl["revision"], obs["frame"]["screen"]]
+    digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    cache = HERE / ".last-ready.json"
+    try:
+        previous = json.loads(cache.read_bytes())
+        if previous["key"] == digest and 0 < previous["at"] <= now:
+            obs["_observed_at"] = previous["at"]
+            return
+    except (FileNotFoundError, ValueError, KeyError, TypeError):
+        pass
+    obs["_observed_at"] = now
+    temp = cache.with_name(cache.name + "." + uuid.uuid4().hex + ".tmp")
+    temp.write_text(json.dumps({"key": digest, "at": now}), encoding="utf8")
+    temp.replace(cache)
+
+
 def get(ready=False):
     for _ in range(70 if ready else 1):
         obs = request("/observation")
         if not ready or obs["control"]["ready"] or obs["frame"]["screen"] == "GAME_OVER":
+            _remember_ready(obs)
             return obs
         time.sleep(0.09)
     return obs
@@ -43,8 +67,9 @@ def brief(command):
     return command["action"], command.get("args", {})
 
 
-def log(frame, command, status):
-    item = {"screen": frame["screen"], "raw": frame.get("raw"), "options": frame["options"],
+def log(frame, command, status, observed_at, submitted):
+    item = {"observed_at": observed_at, "time": submitted, "ack_at": time.time(),
+            "screen": frame["screen"], "raw": frame.get("raw"), "options": frame["options"],
             "action": command, "status": status}
     with HERE.joinpath("manual-trajectory.jsonl").open("a", encoding="utf-8") as out:
         print(json.dumps(item, ensure_ascii=False), file=out)
@@ -53,12 +78,14 @@ def log(frame, command, status):
 def apply(obs, option):
     control = {key: obs["control"][key] for key in ("session", "revision")}
     request("/arm", {**control, "steps": 1})
+    observed_at = obs.get("_observed_at")
+    submitted = time.time()
     try:
         ack = request("/action", {**control, "option_id": option["id"], "request_id": uuid.uuid4().hex})
     except Exception as error:
-        log(obs["frame"], option["command"], str(error))
+        log(obs["frame"], option["command"], str(error), observed_at, submitted)
         raise
-    log(obs["frame"], option["command"], ack["status"])
+    log(obs["frame"], option["command"], ack["status"], observed_at, submitted)
     time.sleep(0.08)
 
 

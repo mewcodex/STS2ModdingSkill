@@ -44,6 +44,10 @@ python -X utf8 step.py
 
 在 `client` 目录运行 `New-Item -ItemType File stop-test` 通知启动器关闭本次实例。启动器运行上限为 150 分钟。只在存在本局原生存档时续局，先归档停止标记，再从包根目录运行 `./Start-Play.ps1 -ContinueIsolated -Headless`。不要转发运行过的目录、连接凭证、存档或日志。
 
+## 回放制作
+
+客户端在 `client/manual-trajectory.jsonl` 记录首次观察、动作提交和返回时间。已有轨迹可以先在包根目录运行 `python -X utf8 sts2-play/scripts/check_replay.py client/manual-trajectory.jsonl`，检查时间缺失、待核实动作和可能的重打分界。详见[回放制作](sts2-play/references/replay.md)。视频重演需要另外准备渲染与采集环境，本包不含自动录屏器。
+
 ## 重新构建桥接
 
 安装 .NET 9 SDK，设置 `STS2_GAME_DIR` 后从包根目录执行。只将本项目的 DLL 和清单放入包内的模组目录。
