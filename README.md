@@ -38,6 +38,8 @@ Set-Location client
 python -X utf8 step.py
 ~~~
 
+桥接 0.2.4 补上了战斗中的充能球、奥斯提和 X 费显示。奖励页可以使用原生允许在战外喝的无目标药水，进化走原生火堆按钮。进战斗时可直接处理开局换牌，附魔也支持按界面逐张选择、提前确认或选满提交。升级时同时替换 DLL、清单与客户端。
+
 桥接 0.2.3 支持通用选牌和战斗牌堆的逐张多选。看 `selected_indices` 和 `can_confirm`，选满会提交。想少选时，使用当前菜单中的 `confirm_selection`。奖励界面将跳过与其他按钮分开，例如佩尔之翼的献祭可通过 `choose_reward_alternative` 选择。
 
 桥接 0.2.2 在地图的 `raw.map.rows` 和 `raw.choices` 中提供 `marked`。它与游戏地图上的任务图标一致。`step.py` 列出标记坐标，`play.py` 用星号标记。皮草大衣和其他地图任务可能共用此图标，不能单凭星号断定敌人只剩 1 点生命。

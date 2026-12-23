@@ -3,6 +3,6 @@
   "affects_gameplay": true,
   "name": "Sts2ModelPlayer isolated A10 test",
   "has_dll": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "has_pck": false
 }

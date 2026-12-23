@@ -10,6 +10,27 @@ def powers(unit):
     return ", ".join(f"{label(p)}={p['amount']}" for p in unit.get("powers") or [])
 
 
+def card_label(card):
+    name = label(card)
+    return name + "+" if card.get("upgraded") and not name.endswith("+") else name
+
+
+def card_cost(card):
+    energy = "X" if card.get("costs_x") else card.get("card_cost", card.get("cost", "?"))
+    stars = "X" if card.get("star_costs_x") else card.get("star_cost")
+    return f"{energy} + {stars}★" if stars else str(energy)
+
+
+def resources(raw):
+    if (stars := (raw.get("context") or {}).get("stars")) is not None:
+        print("stars", stars)
+    if (slots := raw.get("orb_capacity")) is not None and (slots or raw.get("orbs")):
+        print("orbs", slots, [(o["name"], o["passive_value"], o["evoke_value"])
+                              for o in raw.get("orbs") or []])
+    for pet in raw.get("pets") or []:
+        print(label(pet), pet["hp"], "/", pet["max_hp"], "block", pet["block"], powers(pet))
+
+
 def compact(obs):
     frame = obs["frame"]
     raw = frame.get("raw") or {}
@@ -21,14 +42,12 @@ def compact(obs):
     if frame["screen"] == "COMBAT" and "hand" in raw:
         print("turn", ctx["round"], "energy", ctx["energy"], "block", player["block"],
               "draw", raw.get("draw_pile_count"), powers(player))
+        resources(raw)
         for i, enemy in enumerate(raw["enemies"]):
             intents = [(a["type"], a.get("damage"), a.get("hits")) for a in enemy["intents"]]
             print(i, label(enemy), "HP", enemy["hp"], "block", enemy["block"], intents, powers(enemy))
         for i, card in enumerate(raw["hand"]):
-            name = label(card)
-            if card.get("upgraded") and not name.endswith("+"):
-                name += "+"
-            print(i, name, "cost", card.get("cost"), "" if card.get("can_play") else "不可打出",
+            print(i, card_label(card), "cost", card_cost(card), "" if card.get("can_play") else "不可打出",
                   card.get("enchantment") or "")
         return
     if frame["screen"] == "MAP":
@@ -49,9 +68,15 @@ def compact(obs):
             print("可确认" if raw["can_confirm"] else "尚不可确认")
         for i, card in enumerate(raw["cards"]):
             text = re.sub(r"\[/?[a-z]+\]|:diff\(\)", "", card.get("description") or "")
-            print(i, ("[已选] " if i in chosen else "") + label(card), card.get("cost"), text.replace("\n", " "), card.get("stats"),
+            print(i, ("[已选] " if i in chosen else "") + card_label(card), card_cost(card), text.replace("\n", " "), card.get("stats"),
                   card.get("keywords"), card.get("enchantment"))
         return
+    if frame["screen"] == "SHOP" and "cards" in raw:
+        for card in raw["cards"]:
+            if card.get("is_stocked"):
+                print("card", card["index"], card_label(card), "cost", card_cost(card),
+                      "price", card["cost"], "特价" if card.get("on_sale") else "")
+        raw = {k: v for k, v in raw.items() if k != "cards"}
     omitted = {"context", "player", "map", "decision", "draw_pile_public",
                "discard_pile", "exhaust_pile", "draw_pile_count"}
     for key, value in raw.items():

@@ -2919,7 +2919,7 @@ internal static partial class GameStateService
             selected_count = combatHandSelection.SelectedCount,
             requires_confirmation = combatHandSelection.RequiresConfirmation,
             can_confirm = combatHandSelection.CanConfirm,
-            cards = cards.Select((holder, index) => BuildSelectionCardPayload(holder.CardModel!, index)).ToArray()
+            // BridgeObservation projects the holders once via PublicCard. Avoid formatting unbound localization templates here.
         };
     }
 

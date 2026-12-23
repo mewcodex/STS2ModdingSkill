@@ -849,7 +849,10 @@ internal static class GameActionService
         var screen = GameStateService.ResolveScreen(currentScreen);
         return currentRoom switch
         {
-            CombatRoom => screen == "COMBAT",
+            CombatRoom => screen == "COMBAT" ||
+                // Start-of-combat choices can suspend room entry until the player answers.
+                (screen == "CARD_SELECTION" && CombatManager.Instance.IsInProgress &&
+                 !CombatManager.Instance.IsOverOrEnding),
             EventRoom => screen == "EVENT",
             MerchantRoom => screen == "SHOP",
             RestSiteRoom => screen == "REST",
@@ -2009,6 +2012,18 @@ internal static class GameActionService
                 action = "choose_rest_option",
                 option_index = request.option_index
             });
+        }
+
+        // Evolution opens a separate overlay. The native button awaits it and
+        // runs AfterSelectingOption, including restoring Proceed on the rest screen.
+        if (options[request.option_index.Value] is MegaCrit.Sts2.Core.Entities.RestSite.EvolveRestSiteOption evolve)
+        {
+            var button = (currentScreen as NRestSiteRoom)?.GetButtonForOption(evolve);
+            if (button == null || !button.IsVisibleInTree() || !button.IsEnabled)
+                throw new ApiException(409, "invalid_action", "Evolution button is not ready.");
+            button.ForceClick();
+            await WaitForNextFrameAsync();
+            return new ActionResponsePayload { action = "choose_rest_option", status = "pending", stable = false };
         }
 
         // Fire-and-forget: ChooseLocalOption returns Task<bool> which for SMITH

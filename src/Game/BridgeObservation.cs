@@ -74,7 +74,11 @@ internal static partial class GameStateService
         var combat = CombatManager.Instance.DebugOnlyGetState();
         frame.RunIdentity = run;
         frame.CombatIdentity = CombatManager.Instance.IsInProgress ? combat : null;
-        frame.screen = screen is NChooseABundleSelectionScreen ? "CARD_BUNDLE" : ResolveScreen(screen);
+        frame.screen = screen switch {
+            NChooseABundleSelectionScreen => "CARD_BUNDLE",
+            MegaCrit.Sts2.Core.Nodes.Vfx.NByrdEvolutionVfx => "BYRD_EVOLUTION",
+            _ => ResolveScreen(screen)
+        };
         if (screen != null) frame.Identities.Add(screen);
         if (run == null) return frame;
         if (RunManager.Instance.NetService.Type != NetGameType.Singleplayer)
@@ -85,6 +89,11 @@ internal static partial class GameStateService
         if (GetOpenModal() != null)
         {
             frame.reason = "manual_modal_required";
+            return frame;
+        }
+        if (frame.screen == "BYRD_EVOLUTION")
+        {
+            frame.reason = "waiting_for_animation";
             return frame;
         }
         if (screen is NCrystalSphereScreen sphere)
@@ -224,7 +233,7 @@ internal static partial class GameStateService
             var chosen = grid == null ? null : BridgeDeckSelectedCards(grid);
             var selectedCount = chosen?.Count ?? selected.selected_count;
             var handSelection = selected.kind.StartsWith("combat_hand");
-            var flexibleGrid = grid is NSimpleCardSelectScreen or NCombatPileCardSelectScreen;
+            var flexibleGrid = grid is NSimpleCardSelectScreen or NCombatPileCardSelectScreen or NDeckEnchantSelectScreen;
             if ((minimum != 1 || maximum != 1 || selectedCount != 0) && !handSelection &&
                 (chosen == null || (minimum != maximum && !flexibleGrid)))
             {
@@ -274,6 +283,13 @@ internal static partial class GameStateService
                 return frame;
             }
             raw["decision"] = "combat_play";
+            var queue = pcs!.OrbQueue;
+            raw["orb_capacity"] = queue.Capacity;
+            raw["orbs"] = queue.Orbs.Select((orb, i) => BuildCombatOrbPayload(orb, i)).ToArray();
+            raw["pets"] = pcs.Pets.Where(p => p.IsAlive && p.Monster is MegaCrit.Sts2.Core.Models.Monsters.Osty).Select(p => new {
+                id = p.ModelId.ToString(), hp = p.CurrentHp, max_hp = p.MaxHp,
+                block = p.Block, powers = PublicPowers(p),
+            }).ToArray();
             raw["hand"] = pcs!.Hand.Cards.Select((c, i) => PublicCard(c, i, enemies)).ToArray();
             raw["enemies"] = enemies.Select((e, i) => new {
                 instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
@@ -444,6 +460,13 @@ internal static partial class GameStateService
             else if (CanOpenShopInventory(screen) && !ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom))
                 frame.Add("ui_open_shop", "open_shop_inventory");
             else if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
+            // Preserve the existing navigation index. Only offer native, non-targeted
+            // potions on an actionable reward screen, never on a modal or while waiting.
+            if (rewards != null && frame.options.Count > 0 && !CombatManager.Instance.IsInProgress)
+                foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
+                    if (potion != null && CanUsePotionAtIndex(screen, combat, run, i)
+                        && !PotionRequiresTarget(combat, potion))
+                        frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
             raw["decision"] = "navigation";
         }
         if (frame.options.Count > 0) frame.reason = "decision_available";
@@ -468,7 +491,9 @@ internal static partial class GameStateService
         : null;
 
     internal static bool BridgeGridCanConfirm(NCardGridSelectionScreen screen) =>
-        screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen)
+        screen is NDeckEnchantSelectScreen
+            ? screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("Confirm") is { IsEnabled: true, Visible: true }
+            : screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen)
         && screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("%Confirm") is { IsEnabled: true };
 
     // Inspect the native set after the click. An enabled Confirm means "may stop",
@@ -486,6 +511,7 @@ internal static partial class GameStateService
     {
         var result = new Dictionary<string, object?> {
             ["id"] = card.Id.ToString(), ["index"] = index, ["name"] = card.Title,
+            ["costs_x"] = card.EnergyCost.CostsX, ["star_costs_x"] = card.HasStarCostX,
             ["cost"] = card.EnergyCost.GetResolved(), ["star_cost"] = Math.Max(0, card.GetStarCostWithModifiers()),
             ["type"] = card.Type.ToString(), ["rarity"] = card.Rarity.ToString(),
             ["target_type"] = card.TargetType.ToString(), ["upgraded"] = card.IsUpgraded,
