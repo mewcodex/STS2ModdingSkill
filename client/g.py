@@ -33,13 +33,23 @@ def compact(obs):
         return
     if frame["screen"] == "MAP":
         print(raw.get("choices"))
+        rows = (raw.get("map") or {}).get("rows", [])
+        marked = [(p["row"], p["col"]) for row in rows for p in row if p.get("marked")]
+        if marked:
+            print("地图标记 (行, 列)", marked)
         return
     if frame["screen"] == "CARD_SELECTION" and "cards" in raw:
-        print(raw.get("selection_context"), "selected", raw.get("selected_count"),
-              "min", raw.get("min_select"), "max", raw.get("max_select"))
+        if raw.get("decision") == "card_reward":
+            print("卡牌奖励", [a["label"] for a in raw.get("alternatives", [])])
+        else:
+            print(raw.get("selection_context"), "selected", raw.get("selected_count"),
+                  "min", raw.get("min_select"), "max", raw.get("max_select"))
+        chosen = set(raw.get("selected_indices", []))
+        if "can_confirm" in raw:
+            print("可确认" if raw["can_confirm"] else "尚不可确认")
         for i, card in enumerate(raw["cards"]):
             text = re.sub(r"\[/?[a-z]+\]|:diff\(\)", "", card.get("description") or "")
-            print(i, label(card), card.get("cost"), text.replace("\n", " "), card.get("stats"),
+            print(i, ("[已选] " if i in chosen else "") + label(card), card.get("cost"), text.replace("\n", " "), card.get("stats"),
                   card.get("keywords"), card.get("enchantment"))
         return
     omitted = {"context", "player", "map", "decision", "draw_pile_public",

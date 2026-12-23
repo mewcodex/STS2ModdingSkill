@@ -279,6 +279,9 @@ internal static partial class GameStateService
             });
         }
 
+        if (GetCardRewardAlternativeButtons(currentScreen).Any(b => !IsRewardSkip(b)))
+            descriptors.Add(new ActionDescriptor { name = "choose_reward_alternative", requires_index = true, requires_target = false });
+
         if (CanSelectDeckCard(currentScreen))
         {
             descriptors.Add(new ActionDescriptor
@@ -614,7 +617,7 @@ internal static partial class GameStateService
 
     public static bool CanSkipRewardCards(IScreenContext? currentScreen)
     {
-        return GetCardRewardAlternativeButtons(currentScreen).Count > 0;
+        return GetCardRewardAlternativeButtons(currentScreen).Any(IsRewardSkip);
     }
 
     public static bool CanSelectDeckCard(IScreenContext? currentScreen)
@@ -1054,6 +1057,13 @@ internal static partial class GameStateService
             .ToArray();
     }
 
+    // Use the same localized title as the native reward screen. A second button
+    // may consume the reward or reroll it, even when skipping is unavailable.
+    internal static bool IsRewardSkip(NCardRewardAlternativeButton button) =>
+        string.Equals(GetButtonLabel(button),
+            new MegaCrit.Sts2.Core.Localization.LocString("card_reward_ui", "OPTION_SKIP.name").GetFormattedText(),
+            StringComparison.OrdinalIgnoreCase);
+
     public static IReadOnlyList<NCardRewardAlternativeButton> GetCardRewardAlternativeButtons(IScreenContext? currentScreen)
     {
         if (currentScreen is not NCardRewardSelectionScreen cardRewardScreen)
@@ -1062,7 +1072,8 @@ internal static partial class GameStateService
         }
 
         return FindDescendants<NCardRewardAlternativeButton>(cardRewardScreen)
-            .Where(node => GodotObject.IsInstanceValid(node) && node.IsVisibleInTree())
+            .Where(node => GodotObject.IsInstanceValid(node) && !node.IsQueuedForDeletion()
+                && node.IsVisibleInTree() && node.IsEnabled)
             .OrderBy(node => node.GlobalPosition.Y)
             .ThenBy(node => node.GlobalPosition.X)
             .ToArray();
@@ -1606,6 +1617,9 @@ internal static partial class GameStateService
         {
             names.Add("skip_reward_cards");
         }
+
+        if (GetCardRewardAlternativeButtons(currentScreen).Any(b => !IsRewardSkip(b)))
+            names.Add("choose_reward_alternative");
 
         if (CanSelectDeckCard(currentScreen))
         {
@@ -3482,6 +3496,7 @@ internal static partial class GameStateService
             row = node.Point.coord.row,
             col = node.Point.coord.col,
             node_type = node.Point.PointType.ToString(),
+            marked = node.Point.Quests.Count > 0,
             state = node.State.ToString()
         };
     }
@@ -3501,6 +3516,7 @@ internal static partial class GameStateService
             row = point.coord.row,
             col = point.coord.col,
             node_type = point.PointType.ToString(),
+            marked = point.Quests.Count > 0,
             state = ResolveMapPointState(point.coord, mapNode, visitedCoords, availableCoords, currentCoord),
             visited = visitedCoords.Contains(point.coord),
             is_current = currentCoord.HasValue && currentCoord.Value == point.coord,
@@ -5018,6 +5034,9 @@ internal sealed class MapCoordPayload
 
 internal sealed class MapNodePayload
 {
+    // Same flag as NNormalMapPoint.RefreshMarkedIconVisibility.
+    public bool marked { get; init; }
+
     public int index { get; init; }
 
     public int row { get; init; }
@@ -5031,6 +5050,9 @@ internal sealed class MapNodePayload
 
 internal sealed class MapGraphNodePayload
 {
+    // Same flag as NNormalMapPoint.RefreshMarkedIconVisibility.
+    public bool marked { get; init; }
+
     public int row { get; init; }
 
     public int col { get; init; }

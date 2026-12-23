@@ -120,7 +120,7 @@ def show(obs):
             continue
         if key == "map":
             for row in val["rows"]:
-                print(" ".join(f"{i['row']},{i['col']}:{i['type'][:3]}>{','.join(str(c['col']) for c in i.get('children',[]))}" for i in row))
+                print(" ".join(f"{i['row']},{i['col']}:{i['type'][:3]}{'*' if i.get('marked') else ''}>{','.join(str(c['col']) for c in i.get('children',[]))}" for i in row))
         elif key in {"hand", "enemies", "cards"} and isinstance(val, list):
             for i, item in enumerate(val):
                 print(key, i, json.dumps({**short(item), "stats": item.get("stats")} if key == "cards" else short(item), ensure_ascii=False))

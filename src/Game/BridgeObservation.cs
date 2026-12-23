@@ -215,35 +215,38 @@ internal static partial class GameStateService
         }
         if (selected != null)
         {
-            var prefs = screen?.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?.GetValue(screen) as CardSelectorPrefs?;
+            var grid = screen as NCardGridSelectionScreen;
+            var prefs = grid == null ? null : BridgeGridPrefs(grid);
             if (TryGetCombatHandSelection(screen, out var selectingHand))
                 prefs = TryGetCombatHandSelectionPrefs(selectingHand!);
             var minimum = prefs?.MinSelect ?? (selected.kind.StartsWith("combat_hand") ? selected.min_select : 1);
             var maximum = prefs?.MaxSelect ?? (selected.kind.StartsWith("combat_hand") ? selected.max_select : 1);
-            var selectedCards = screen?.GetType().GetField("_selectedCards", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(screen);
-            var selectedCount = selectedCards?.GetType().GetProperty("Count")?.GetValue(selectedCards) as int? ?? selected.selected_count;
-            var chosenDeckCards = screen is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NDeckUpgradeSelectScreen or NCombatPileCardSelectScreen ? selectedCards as HashSet<CardModel> : null;
-            bool fixedDeckSelection = chosenDeckCards != null && minimum == maximum;
-            bool optionalGrid = screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen) && minimum == 0 && maximum >= 1;
-            if ((minimum != 1 || maximum != 1 || selectedCount != 0)
-                && !fixedDeckSelection && !optionalGrid && !selected.kind.StartsWith("combat_hand"))
+            var chosen = grid == null ? null : BridgeDeckSelectedCards(grid);
+            var selectedCount = chosen?.Count ?? selected.selected_count;
+            var handSelection = selected.kind.StartsWith("combat_hand");
+            var flexibleGrid = grid is NSimpleCardSelectScreen or NCombatPileCardSelectScreen;
+            if ((minimum != 1 || maximum != 1 || selectedCount != 0) && !handSelection &&
+                (chosen == null || (minimum != maximum && !flexibleGrid)))
             {
                 frame.reason = "unsupported_multi_card_or_pending_selection";
                 return frame;
             }
-            if (selected.kind.StartsWith("combat_hand") && CanConfirmSelection(screen))
+            var canConfirm = handSelection ? CanConfirmSelection(screen) :
+                flexibleGrid && BridgeGridCanConfirm(grid!);
+            if (canConfirm)
                 frame.Add("confirm_selection", "confirm_selection");
-            if (optionalGrid && screen is NCardGridSelectionScreen optional
-                && optional.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("%Confirm") is { IsEnabled: true })
-                frame.Add("confirm_selection", "confirm_selection");
+            var canSkip = canConfirm && selectedCount == 0 && minimum == 0;
             var holders = GetDeckSelectionOptions(screen);
+            if (chosen != null)
+                raw["selected_indices"] = Enumerable.Range(0, holders.Count)
+                    .Where(i => chosen.Contains(holders[i].CardModel!)).ToArray();
+            raw["can_confirm"] = canConfirm;
             raw["decision"] = "card_select";
             raw["cards"] = holders.Select((h, i) => PublicCard(h.CardModel!, i)).ToArray();
             raw["min_select"] = minimum;
             raw["max_select"] = maximum;
             raw["selected_count"] = selectedCount;
-            raw["can_skip"] = optionalGrid;
+            raw["can_skip"] = canSkip;
             raw["selection_context"] = new {
                 purpose = prefs?.Prompt?.LocEntryKey switch {
                     "TO_UPGRADE" => "upgrade", "TO_TRANSFORM" => "transform", "TO_ENCHANT" => "enchant",
@@ -254,12 +257,12 @@ internal static partial class GameStateService
                 source_zone = selected.kind.StartsWith("combat_hand") ? "hand" :
                     selected.kind.StartsWith("deck_") ? "deck" : "unknown",
                 source_id = "unknown", min_select = minimum, max_select = maximum,
-                can_skip = optionalGrid, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
+                can_skip = canSkip, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
             };
             for (var i = 0; i < holders.Count; i++)
             {
                 frame.Identities.Add(holders[i].CardModel!);
-                if (chosenDeckCards?.Contains(holders[i].CardModel!) != true)
+                if (chosen == null || (selectedCount < maximum && !chosen.Contains(holders[i].CardModel!)))
                     frame.Add("select_cards", "select_deck_card", new { indices = i.ToString() }, option: i);
             }
         }
@@ -316,7 +319,7 @@ internal static partial class GameStateService
             }
             frame.Add("end_turn", "end_turn");
         }
-        else if (CanChooseRewardCard(screen))
+        else if (CanChooseRewardCard(screen) || screen is NCardRewardSelectionScreen)
         {
             raw["decision"] = "card_reward";
             var cards = GetCardRewardOptions(screen);
@@ -327,19 +330,30 @@ internal static partial class GameStateService
                 frame.Identities.Add(cards[i].CardModel!);
                 frame.Add("select_card_reward", "choose_reward_card", new { card_index = i }, option: i);
             }
-            if (CanSkipRewardCards(screen)) frame.Add("skip_card_reward", "skip_reward_cards");
+            var alternatives = GetCardRewardAlternativeButtons(screen);
+            raw["alternatives"] = alternatives.Select(BuildRewardAlternativePayload).ToArray();
+            for (var i = 0; i < alternatives.Count; i++)
+            {
+                var button = alternatives[i];
+                frame.Identities.Add(button);
+                if (IsRewardSkip(button))
+                    frame.Add("skip_card_reward", "skip_reward_cards", option: i);
+                else
+                    frame.Add("choose_reward_alternative", "choose_reward_alternative",
+                        new { alternative_index = i, label = GetButtonLabel(button) }, option: i);
+            }
         }
         else if (onMap)
         {
             var map = BuildMapPayload(screen, run)!;
             raw["decision"] = "map_select";
-            raw["choices"] = map.available_nodes.Select(n => new { col = n.col, row = n.row, type = n.node_type }).ToArray();
+            raw["choices"] = map.available_nodes.Select(n => new { col = n.col, row = n.row, type = n.node_type, marked = n.marked }).ToArray();
             raw["map"] = new {
                 current_coord = map.current_node,
                 bosses,
                 rows = map.nodes.GroupBy(n => n.row).OrderBy(g => g.Key).Select(g => g.Select(n => new {
                     col = n.col, row = n.row, type = n.node_type,
-                    children = n.children, visited = n.visited, current = n.is_current,
+                    children = n.children, visited = n.visited, current = n.is_current, marked = n.marked,
                 }).ToArray()).ToArray(),
                 boss = map.nodes.Where(n => n.is_boss).Select(n => new { col = n.col, row = n.row, type = n.node_type }).FirstOrDefault(),
                 second_boss = map.nodes.Where(n => n.is_second_boss).Select(n => new { col = n.col, row = n.row, type = n.node_type }).FirstOrDefault(),
@@ -442,13 +456,26 @@ internal static partial class GameStateService
             .Where(n => n.IsVisibleInTree() && n.Entity.IsHittable && picker.AllowedToTargetNode(n))
             .ToArray() ?? [];
 
-    internal static HashSet<CardModel>? BridgeDeckSelectedCards(NCardGridSelectionScreen screen) =>
-        screen.GetType().GetField("_selectedCards", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?.GetValue(screen) as HashSet<CardModel>;
-
-    internal static bool BridgeDeckSelectionIsPartial(NCardGridSelectionScreen screen) =>
+    private static CardSelectorPrefs? BridgeGridPrefs(NCardGridSelectionScreen screen) =>
         screen.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?.GetValue(screen) is CardSelectorPrefs { MaxSelect: > 1 } prefs
+            ?.GetValue(screen) as CardSelectorPrefs?;
+
+    private static HashSet<CardModel>? BridgeDeckSelectedCards(NCardGridSelectionScreen screen) =>
+        screen is NSimpleCardSelectScreen or NCombatPileCardSelectScreen or NDeckCardSelectScreen
+            or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NDeckUpgradeSelectScreen
+        ? screen.GetType().GetField("_selectedCards", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(screen) as HashSet<CardModel>
+        : null;
+
+    internal static bool BridgeGridCanConfirm(NCardGridSelectionScreen screen) =>
+        screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen)
+        && screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("%Confirm") is { IsEnabled: true };
+
+    // Inspect the native set after the click. An enabled Confirm means "may stop",
+    // not "must stop": e.g. a 0..3 picker already enables it with zero selected.
+    internal static bool BridgeDeckSelectionIsPartial(NCardGridSelectionScreen screen) =>
+        Godot.GodotObject.IsInstanceValid(screen) && screen.IsInsideTree()
+        && BridgeGridPrefs(screen) is { MaxSelect: > 1 } prefs
         && BridgeDeckSelectedCards(screen) is { } cards && cards.Count < prefs.MaxSelect;
 
     private static object[] PublicPowers(Creature creature) => creature.Powers.Select(p => (object)new {

@@ -38,7 +38,11 @@ Set-Location client
 python -X utf8 step.py
 ~~~
 
-桥接 0.2.1 会按地图顺序显示本幕首领。标准 A10 进入第三幕时应看到两位，进入战斗后还会标明当前首领。旧包请同时更新桥接 DLL、清单和客户端。详见[核对本幕首领](sts2-play/references/runtime.md#核对本幕首领)和[双王备战](sts2-play/references/general.md#三幕开图就按双王抓牌)。
+桥接 0.2.3 支持通用选牌和战斗牌堆的逐张多选。看 `selected_indices` 和 `can_confirm`，选满会提交。想少选时，使用当前菜单中的 `confirm_selection`。奖励界面将跳过与其他按钮分开，例如佩尔之翼的献祭可通过 `choose_reward_alternative` 选择。
+
+桥接 0.2.2 在地图的 `raw.map.rows` 和 `raw.choices` 中提供 `marked`。它与游戏地图上的任务图标一致。`step.py` 列出标记坐标，`play.py` 用星号标记。皮草大衣和其他地图任务可能共用此图标，不能单凭星号断定敌人只剩 1 点生命。
+
+桥接 0.2.1 起会按地图顺序显示本幕首领。标准 A10 进入第三幕时应看到两位，进入战斗后还会标明当前首领。旧包请同时更新桥接 DLL、清单和客户端。详见[核对本幕首领](sts2-play/references/runtime.md#核对本幕首领)和[双王备战](sts2-play/references/general.md#三幕开图就按双王抓牌)。
 
 每步核对 `ready`、`stamp` 和当前菜单。普通动作使用菜单号，结束回合用 `end`，单张选牌用输出中的 `card:下标:全名`。详见[操作和恢复](sts2-play/references/runtime.md)。
 

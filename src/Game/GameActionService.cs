@@ -72,7 +72,7 @@ internal static class GameActionService
             "proceed_rewards_only" => ExecuteRewardProceedOnlyAsync(),
             "claim_reward" => ExecuteClaimRewardAsync(request),
             "choose_reward_card" => ExecuteChooseRewardCardAsync(request),
-            "skip_reward_cards" => ExecuteSkipRewardCardsAsync(),
+            "skip_reward_cards" or "choose_reward_alternative" => ExecuteRewardAlternativeAsync(request),
             "select_deck_card" => ExecuteSelectDeckCardAsync(request),
             "close_cards_view" => ExecuteCloseCardsViewAsync(),
             "confirm_selection" => ExecuteConfirmSelectionAsync(),
@@ -1103,29 +1103,23 @@ internal static class GameActionService
         };
     }
 
-    private static async Task<ActionResponsePayload> ExecuteSkipRewardCardsAsync()
+    private static async Task<ActionResponsePayload> ExecuteRewardAlternativeAsync(ActionRequest request)
     {
-        var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
-        var screen = GameStateService.ResolveScreen(currentScreen);
+        var screen = ActiveScreenContext.Instance.GetCurrentScreen();
+        var alternatives = GameStateService.GetCardRewardAlternativeButtons(screen);
+        var skip = request.action == "skip_reward_cards";
+        if (request.option_index is not int i || i < 0 || i >= alternatives.Count ||
+            GameStateService.IsRewardSkip(alternatives[i]) != skip)
+            throw new ApiException(409, "invalid_action", "Reward option is no longer available.");
 
-        if (!GameStateService.CanSkipRewardCards(currentScreen))
-        {
-            throw new ApiException(409, "invalid_action", "Action is not available in the current state.", new
-            {
-                action = "skip_reward_cards",
-                screen
-            });
-        }
-
-        var alternatives = GameStateService.GetCardRewardAlternativeButtons(currentScreen);
-        var selected = alternatives.First();
-        selected.ForceClick();
-        var stable = await WaitForRewardCardResolutionAsync(currentScreen, GameStateService.GetCardRewardOptions(currentScreen).Count, TimeSpan.FromSeconds(10));
-        if (stable) GameStateService.BridgeSkippedCardRoom = RunManager.Instance.DebugOnlyGetState()?.CurrentRoom;
-
+        var previous = GameStateService.GetCardRewardOptions(screen);
+        var room = RunManager.Instance.DebugOnlyGetState()?.CurrentRoom;
+        alternatives[i].ForceClick();
+        var stable = await WaitForRewardCardResolutionAsync(screen, previous.Count, TimeSpan.FromSeconds(10), previous);
+        if (stable && skip) GameStateService.BridgeSkippedCardRoom = room;
         return new ActionResponsePayload
         {
-            action = "skip_reward_cards",
+            action = request.action!,
             status = stable ? "completed" : "pending",
             stable = stable,
             message = stable ? "Action completed." : "Action queued but state is still transitioning.",
@@ -1193,7 +1187,7 @@ internal static class GameActionService
 
         var stable = currentScreen switch
         {
-            NCardGridSelectionScreen deckScreen when (deckScreen is NDeckCardSelectScreen or NDeckTransformSelectScreen or NDeckEnchantSelectScreen or NDeckUpgradeSelectScreen or NCombatPileCardSelectScreen) && GameStateService.BridgeDeckSelectionIsPartial(deckScreen) => true,
+            NCardGridSelectionScreen deckScreen when GameStateService.BridgeDeckSelectionIsPartial(deckScreen) => true,
             NCardGridSelectionScreen cardSelectScreen => await ConfirmDeckSelectionAsync(cardSelectScreen, TimeSpan.FromSeconds(10)),
             NChooseACardSelectionScreen chooseCardScreen => await WaitForChooseCardSelectionResolutionAsync(chooseCardScreen, TimeSpan.FromSeconds(10)),
             _ when isCombatHandSelection => await WaitForCombatHandSelectionStepAsync(combatHandSelection, TimeSpan.FromSeconds(10)),
@@ -1215,7 +1209,7 @@ internal static class GameActionService
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
         var screen = GameStateService.ResolveScreen(currentScreen);
 
-        if (currentScreen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen) && currentScreen is NCardGridSelectionScreen grid && grid.GetNodeOrNull<NConfirmButton>("%Confirm") is { IsEnabled: true })
+        if (currentScreen is NCardGridSelectionScreen grid && GameStateService.BridgeGridCanConfirm(grid))
         {
             bool resolved = await ConfirmDeckSelectionAsync(grid, TimeSpan.FromSeconds(10));
             return new ActionResponsePayload
@@ -1531,7 +1525,7 @@ internal static class GameActionService
     private static async Task<bool> WaitForRewardCardResolutionAsync(
         IScreenContext? previousScreen,
         int previousOptionCount,
-        TimeSpan timeout)
+        TimeSpan timeout, IReadOnlyList<NCardHolder>? previousCards = null)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
@@ -1544,7 +1538,9 @@ internal static class GameActionService
                 return true;
             }
 
-            if (GameStateService.GetCardRewardOptions(currentScreen).Count != previousOptionCount)
+            // A reroll replaces the holders without changing screen or card count.
+            var cards = GameStateService.GetCardRewardOptions(currentScreen);
+            if (cards.Count != previousOptionCount || (previousCards != null && !cards.SequenceEqual(previousCards)))
             {
                 return true;
             }
@@ -1587,7 +1583,7 @@ internal static class GameActionService
         {
             await WaitForNextFrameAsync();
 
-            if (!GodotObject.IsInstanceValid(screen))
+            if (!GodotObject.IsInstanceValid(screen) || !ReferenceEquals(ActiveScreenContext.Instance.GetCurrentScreen(), screen))
             {
                 return true;
             }
@@ -1627,6 +1623,8 @@ internal static class GameActionService
             if (confirmButton?.IsEnabled == true)
             {
                 confirmButton.ForceClick();
+                if (screen is NSimpleCardSelectScreen or NCombatPileCardSelectScreen)
+                    return await WaitForDeckSelectionResolutionAsync(screen, deadline);
             }
         }
 
@@ -1699,7 +1697,7 @@ internal static class GameActionService
             await WaitForNextFrameAsync();
 
             if (!GodotObject.IsInstanceValid(screen) ||
-                ActiveScreenContext.Instance.GetCurrentScreen() is not NCardGridSelectionScreen)
+                !ReferenceEquals(ActiveScreenContext.Instance.GetCurrentScreen(), screen))
             {
                 return true;
             }
