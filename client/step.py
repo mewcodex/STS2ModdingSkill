@@ -134,7 +134,15 @@ def labels(frame):
                     extra.append(f"card[{token}]={name}")
                     if str(args["indices"]) == token:
                         extra.append(f"use card:{token}:{name}")
+        if action == "ui_claim_reward":
+            reward = next((r for r in raw.get("rewards", []) if r["index"] == args.get("reward_index")), None)
+            if reward:
+                extra.append(f"{reward['reward_type']} {reward['description']}")
+        if action == "ui_proceed_rewards" and raw.get("rewards"):
+            extra.append("离开，放弃剩余奖励")
         if action == "play_card":
+            if args.get("target_index") == -1:
+                extra.append("目标为自己")
             for arg, zone in [("card_index","hand"),("target_index","enemies")]:
                 j = args.get(arg)
                 if isinstance(j, int) and 0 <= j < len(raw.get(zone, [])):

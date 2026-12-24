@@ -1423,9 +1423,29 @@ internal static partial class GameStateService
         return player.Creature.IsAlive ? player.Creature : null;
     }
 
+    // BaseLib is optional. Use its registered predicate rather than guessing from a mod enum value.
+    // Native enemy indices stay nonnegative. -1 denotes only the local card owner.
+    private static readonly Lazy<IReadOnlyDictionary<TargetType, Func<Creature, Player, bool>>?> CustomTargets = new(() =>
+        AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(a => a.GetName().Name == "BaseLib")
+            ?.GetType("BaseLib.Patches.Features.CustomTargetType")
+            ?.GetField("SingleTargeting", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            ?.GetValue(null) as IReadOnlyDictionary<TargetType, Func<Creature, Player, bool>>);
+
+    internal static bool HasCustomTarget(CardModel card) =>
+        !Enum.IsDefined(card.TargetType) && CustomTargets.Value?.ContainsKey(card.TargetType) == true;
+
+    internal static bool AllowsCustomTarget(CardModel card, Creature target)
+    {
+        if (!target.IsAlive || CustomTargets.Value is not { } registry || !registry.TryGetValue(card.TargetType, out var accepts))
+            return false;
+        try { return accepts(target, card.Owner); }
+        catch { return false; }
+    }
+
     public static bool CardRequiresTarget(CardModel card)
     {
-        return RequiresIndexedCardTarget(card.TargetType);
+        return RequiresIndexedCardTarget(card.TargetType) || HasCustomTarget(card);
     }
 
     public static bool IsCardPlayable(CardModel card)
@@ -1444,7 +1464,7 @@ internal static partial class GameStateService
             TargetType.RandomEnemy => true,
             TargetType.AnyAlly => true,
             TargetType.AllAllies => true,
-            _ => false
+            _ => HasCustomTarget(card)
         };
     }
 
@@ -3844,6 +3864,7 @@ internal static partial class GameStateService
         {
             TargetType.AnyEnemy => "enemies",
             TargetType.AnyAlly => "players",
+            _ when HasCustomTarget(card) => "enemies_or_self",
             _ => null
         };
     }
@@ -3859,8 +3880,12 @@ internal static partial class GameStateService
         };
     }
 
-    private static int[] GetCardTargetIndices(CombatState combatState, CardModel card)
+    internal static int[] GetCardTargetIndices(CombatState combatState, CardModel card)
     {
+        if (HasCustomTarget(card))
+            return GetTargetableEnemyIndices(combatState).Prepend(-1)
+                .Where(i => (i == -1 ? card.Owner.Creature : ResolveEnemyTarget(combatState, i)) is { } t
+                            && AllowsCustomTarget(card, t)).ToArray();
         return card.TargetType switch
         {
             TargetType.AnyEnemy => GetTargetableEnemyIndices(combatState),

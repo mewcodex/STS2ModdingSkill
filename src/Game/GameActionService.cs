@@ -147,7 +147,7 @@ internal static class GameActionService
     private static async Task<ActionResponsePayload> LeavePendingRewardsAsync()
     {
         var screen = ActiveScreenContext.Instance.GetCurrentScreen();
-        if (screen is not NRewardsScreen || GameStateService.GetProceedButton(screen) is not { } proceed)
+        if (screen is not NRewardsScreen || GameStateService.GetRewardProceedButton(screen) is not { IsEnabled: true } proceed)
             throw new ApiException(409, "invalid_action", "Rewards are no longer open.");
         proceed.ForceClick();
         await WaitForNextFrameAsync();
@@ -610,8 +610,18 @@ internal static class GameActionService
                 action = "play_card",
                 card_id = card.Id.Entry,
                 target_type = card.TargetType.ToString(),
-                target_index_space = card.TargetType == TargetType.AnyEnemy ? "enemies" : "players"
+                target_index_space = GameStateService.HasCustomTarget(card) ? "enemies_or_self" : card.TargetType == TargetType.AnyEnemy ? "enemies" : "players"
             });
+        }
+
+        if (GameStateService.HasCustomTarget(card))
+        {
+            var index = request.target_index.Value;
+            var candidate = index == -1 ? card.Owner.Creature : GameStateService.ResolveEnemyTarget(combatState, index);
+            if (candidate != null && GameStateService.AllowsCustomTarget(card, candidate))
+                return candidate;
+            throw new ApiException(409, "invalid_target", "Custom card target is no longer valid.",
+                new { action = "play_card", card_id = card.Id.Entry, target_index = index });
         }
 
         if (card.TargetType == TargetType.AnyEnemy)
@@ -1116,10 +1126,8 @@ internal static class GameActionService
             throw new ApiException(409, "invalid_action", "Reward option is no longer available.");
 
         var previous = GameStateService.GetCardRewardOptions(screen);
-        var room = RunManager.Instance.DebugOnlyGetState()?.CurrentRoom;
         alternatives[i].ForceClick();
         var stable = await WaitForRewardCardResolutionAsync(screen, previous.Count, TimeSpan.FromSeconds(10), previous);
-        if (stable && skip) GameStateService.BridgeSkippedCardRoom = room;
         return new ActionResponsePayload
         {
             action = request.action!,

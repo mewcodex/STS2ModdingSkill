@@ -44,7 +44,6 @@ internal sealed class BridgeFrame
 internal static partial class GameStateService
 {
     public static object? BridgeShopExitRoom { get; set; }
-    public static object? BridgeSkippedCardRoom { get; set; }
     public static bool IsLocalPlayPhase => LocalContext.GetMe(CombatManager.Instance.DebugOnlyGetState())
         ?.PlayerCombatState?.Phase == PlayerTurnPhase.Play;
 
@@ -294,12 +293,12 @@ internal static partial class GameStateService
             raw["enemies"] = enemies.Select((e, i) => new {
                 instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
                 max_hp = e.MaxHp, block = e.Block, is_hittable = e.IsHittable,
-                powers = PublicPowers(e), current_move = e.Monster?.NextMove?.Id,
-                intents = BuildEnemyIntentPayloads(e).Select(intent => new {
+                powers = PublicPowers(e),
+                intents = (HidesIntent(e) || HidesIntent(player.Creature)
+                    ? new[] { new { type = "未知", damage = (int?)null, hits = (int?)null } }
+                    : BuildEnemyIntentPayloads(e).Select(intent => new {
                     type = intent.intent_type, damage = intent.total_damage, hits = intent.hits,
-                }).ToArray(),
-                public_move_history = e.Monster?.MoveStateMachine?.StateLog
-                    .Where(s => s.IsMove).Select(s => s.Id).ToArray(),
+                }).ToArray()),
             }).ToArray();
             frame.Identities.AddRange(pcs.Hand.Cards);
             frame.Identities.AddRange(enemies);
@@ -307,9 +306,11 @@ internal static partial class GameStateService
             {
                 var c = pcs.Hand.Cards[i];
                 if (!c.CanPlay(out _, out _) || !IsCardTargetSupported(c)) continue;
-                if (c.TargetType == TargetType.AnyEnemy)
+                if (c.TargetType == TargetType.AnyEnemy || HasCustomTarget(c))
                 {
                     var nativeTargets = GetCardTargetIndices(combat!, c);
+                    if (nativeTargets.Contains(-1))
+                        frame.Add("play_card", "play_card", new { card_index = i, target_index = -1 }, card: i, target: -1);
                     for (var j = 0; j < enemies.Count; j++)
                     {
                         var nativeIndex = combat!.Enemies.ToList().IndexOf(enemies[j]);
@@ -433,23 +434,29 @@ internal static partial class GameStateService
             var blockedPotion = fullPotionSlots ? rewards?.rewards.FirstOrDefault(r => r.reward_type == "Potion") : null;
             if (blockedPotion != null)
                 raw["blocked_potion"] = blockedPotion.description;
-            // Mechanical navigation only. We never auto-pick a card, event or multi-relic offer.
-            if (ReferenceEquals(BridgeSkippedCardRoom, run.CurrentRoom) && rewards?.can_proceed == true)
-                frame.Add("ui_proceed_rewards", "leave_pending_rewards");
-            else if (rewards?.rewards.FirstOrDefault(r => r.claimable && (!fullPotionSlots || r.reward_type != "Potion")) is { } reward)
+            // Reward groups share a room. Keep the native button identity and index
+            // even when another reward disappears or a skipped group stays visible.
+            if (rewards?.rewards.Length > 0)
             {
-                raw["navigation_reward_type"] = reward.reward_type;
-                frame.Add("ui_claim_reward", "claim_reward", option: reward.index);
+                var buttons = GetRewardButtons(screen);
+                raw["rewards"] = rewards.rewards;
+                foreach (var reward in rewards.rewards)
+                {
+                    var button = buttons[reward.index];
+                    frame.Identities.Add(button);
+                    if (button.Reward != null) frame.Identities.Add(button.Reward);
+                    if (!reward.claimable || (fullPotionSlots && reward.reward_type == "Potion")) continue;
+                    raw.TryAdd("navigation_reward_type", reward.reward_type);
+                    frame.Add("ui_claim_reward", "claim_reward", new { reward_index = reward.index }, option: reward.index);
+                }
+                if (rewards.can_proceed)
+                    frame.Add("ui_proceed_rewards", "leave_pending_rewards");
+                if (blockedPotion != null)
+                    foreach (var (potion, index) in player.PotionSlots.Select((p, i) => (p, i)))
+                        if (potion != null && CanDiscardPotionAtIndex(run, index))
+                            frame.Add("discard_potion", "discard_potion", new { potion_index = index }, option: index);
+                if (frame.options.Count == 0) frame.reason = "manual_unclaimable_reward";
             }
-            else if (blockedPotion != null && rewards?.can_proceed == true)
-            {
-                frame.Add("ui_proceed_rewards", "leave_pending_rewards");
-                foreach (var (potion, index) in player.PotionSlots.Select((p, i) => (p, i)))
-                    if (potion != null && CanDiscardPotionAtIndex(run, index))
-                        frame.Add("discard_potion", "discard_potion", new { potion_index = index }, option: index);
-            }
-            else if (rewards?.rewards.Length > 0)
-                frame.reason = "manual_unclaimable_reward";
             else if (rewards?.can_proceed == true && CanCollectRewardsAndProceed(screen))
                 frame.Add("ui_proceed_rewards", "proceed_rewards_only");
             else if (CanOpenChest(screen)) frame.Add("ui_open_chest", "open_chest");
@@ -503,6 +510,10 @@ internal static partial class GameStateService
         && BridgeGridPrefs(screen) is { MaxSelect: > 1 } prefs
         && BridgeDeckSelectedCards(screen) is { } cards && cards.Count < prefs.MaxSelect;
 
+    private static bool HidesIntent(Creature c) => c.Powers.Any(p =>
+        p.Id.Entry.Contains("HIDDEN_INTENT") || p.Id.Entry.Contains("HIDE_INTENT") ||
+        p.Id.Entry.Contains("INTENT_HIDDEN"));
+
     private static object[] PublicPowers(Creature creature) => creature.Powers.Select(p => (object)new {
         id = p.Id.ToString(), name = p.Id.Entry, amount = p.Amount,
     }).ToArray();
@@ -532,6 +543,12 @@ internal static partial class GameStateService
         }
         if (targets != null)
         {
+            if (HasCustomTarget(card))
+            {
+                result["target_type"] = "CustomSingle";
+                result["can_play"] = (bool)result["can_play"]! &&
+                    (AllowsCustomTarget(card, card.Owner.Creature) || targets.Any(t => t.IsHittable && AllowsCustomTarget(card, t)));
+            }
             // Clone display variables: observing must not leave the GUI preview on another target.
             Dictionary<string, decimal> Preview(Creature? target) {
                 var vars = card.DynamicVars.Clone(card);
