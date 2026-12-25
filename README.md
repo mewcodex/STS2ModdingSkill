@@ -1,8 +1,15 @@
 # 杀戮尖塔 2 · Agent 游玩工具包
 
-让能操作终端的 Agent 逐步选择路线、奖励和战斗动作，游戏负责结算。默认标准单人 A10、全解锁、随机新种子、少读档。可以玩原版角色，也可以加载自己安装的模组和依赖。包内不含游戏、第三方角色、模型或自动决策程序。
+让能操作终端的 Agent 逐步选择路线、奖励和战斗动作，游戏负责结算。支持单人游玩和 Steam 好友联机。包内不含游戏、第三方角色、模型或自动决策程序。
 
 [下载本分支 ZIP](https://github.com/mewcodex/STS2ModdingSkill/archive/refs/heads/sts2-play.zip) · [技能入口](sts2-play/SKILL.md) · [通用实战](sts2-play/references/general.md) · [模组上手](sts2-play/references/modded.md) · [操作和恢复](sts2-play/references/runtime.md)
+
+| 玩法 | 入口 | 存档和规则 |
+| --- | --- | --- |
+| 单人 | 根目录的 `Start-Play.ps1` 和 `client/step.py` | 独立存档，默认标准 A10、全解锁、随机新种子、少读档 |
+| Steam 联机 | [联机安装与命令](coop/README.md) · [多人配合](sts2-play/references/coop.md) | 使用正常 Steam 客户端和联机存档，难度由房间决定，Agent 只操作本机席位 |
+
+两种桥接均适配 Windows 版 **v0.115.0**。单人和联机的客户端、模组与启动方式各自独立，切勿混装。
 
 ## 交给 Agent
 
@@ -10,7 +17,20 @@
 
 在 Codex 中长期使用时，将 `sts2-play` 文件夹复制到个人技能目录。保留完整工具包，用 `STS2_PLAY_HOME` 指向包根目录，或直接在包根目录调用 `$sts2-play`。每局用一份干净副本。
 
-## 启动一局
+## 加入好友房
+
+例如「用这里的游玩技能加入好友的房间。我会告诉你房主显示名，你选铁甲战士，跟我一起打」。每个席位都需要能正常联机的游戏客户端。提前和队友说明 Agent 能看到本机同步的手牌。
+
+在 Agent 端按[联机说明](coop/README.md)安装 `coop/mods/Sts2CoopPlayer`，通过 Steam 带 `--coop-bridge` 启动游戏。进入主菜单后在包根目录执行以下命令，把 12345 换成该实例的 PID。
+
+~~~powershell
+Get-Process -Name SlayTheSpire2 | Select-Object Id, StartTime
+python -X utf8 -B coop/client/coop.py --pid 12345 brief
+~~~
+
+可以用接口打开好友列表、加入指定房间、选角和准备。战斗支持连续出牌，队友用自己的客户端操作。QuickSL 是可选项，自动同意默认关闭。
+
+## 启动单人局
 
 需要 Windows、PowerShell 7.4+、Python 3.10+ 和 Steam 版游戏 **v0.115.0**。预编译桥接已包含在包内。启动器自动查找 Steam 库，也可设置 `STS2_GAME_DIR` 或传入 `-GameDir`。需要能在 steamapps 下创建独立运行目录、硬链接和目录联接。
 
@@ -29,7 +49,7 @@
 
 只加载桥接和显式指定的模组，使用独立存档。端口为本机回环地址的 18276。启动日志的 `Characters` 行列出已注册的角色。特殊按钮和自定义界面可能需要额外适配。
 
-## 操作和结束
+## 单人操作和结束
 
 保留启动终端。等 `client/trial.log` 出现 `Started ascension=10` 后，在包根目录另开终端。
 
@@ -54,11 +74,11 @@ python -X utf8 step.py
 
 在 `client` 目录运行 `New-Item -ItemType File stop-test` 通知启动器关闭本次实例。启动器运行上限为 150 分钟。只在存在本局原生存档时续局，先归档停止标记，再从包根目录运行 `./Start-Play.ps1 -ContinueIsolated -Headless`。不要转发运行过的目录、连接凭证、存档或日志。
 
-## 回放制作
+## 单人回放制作
 
 客户端在 `client/manual-trajectory.jsonl` 记录首次观察、动作提交和返回时间。已有轨迹可以先在包根目录运行 `python -X utf8 sts2-play/scripts/check_replay.py client/manual-trajectory.jsonl`，检查时间缺失、待核实动作和可能的重打分界。详见[回放制作](sts2-play/references/replay.md)。视频重演需要另外准备渲染与采集环境，本包不含自动录屏器。
 
-## 重新构建桥接
+## 重新构建单人桥接
 
 安装 .NET 9 SDK，设置 `STS2_GAME_DIR` 后从包根目录执行。只将本项目的 DLL 和清单放入包内的模组目录。
 

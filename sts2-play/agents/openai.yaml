@@ -1,4 +1,4 @@
 interface:
   display_name: "杀戮尖塔 2 · 实战游玩"
-  short_description: "默认 A10 少读档，逐步手选路线、构筑和战斗，支持模组角色"
-  default_prompt: "用 $sts2-play 游玩指定角色，默认 A10 少 SL，打到原生结算后复盘。"
+  short_description: "单人 A10 少读档、模组角色试玩和 Steam 好友联机协作"
+  default_prompt: "用 $sts2-play 游玩指定角色，单人默认 A10 少 SL，联机按好友房规则配合队友。"

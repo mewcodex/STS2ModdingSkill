@@ -1,5 +1,12 @@
 /client/*
 !/client/*.py
+/coop/client/*
+!/coop/client/*.py
+/coop/mods/*
+!/coop/mods/Sts2CoopPlayer/
+/coop/mods/Sts2CoopPlayer/*
+!/coop/mods/Sts2CoopPlayer/Sts2CoopPlayer.json
+!/coop/mods/Sts2CoopPlayer/Sts2CoopPlayer.dll
 **/__pycache__/
 **/bin/
 **/obj/

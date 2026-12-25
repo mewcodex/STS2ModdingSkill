@@ -1,0 +1,9 @@
+{
+  "id": "Sts2CoopPlayer",
+  "name": "STS2 Co-op Player Bridge",
+  "version": "0.4.1",
+  "min_game_version": "0.115.0",
+  "affects_gameplay": false,
+  "has_dll": true,
+  "has_pck": false
+}
