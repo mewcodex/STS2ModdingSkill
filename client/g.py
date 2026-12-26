@@ -6,8 +6,27 @@ def label(item):
     return item.get("name") or item.get("id", "").split(".")[-1]
 
 
+def power_value(p):
+    amount, visible = p["amount"], p.get("visible_amount")
+    if visible is None or visible == amount:
+        return str(amount)
+    return f"{visible} (amount={amount})"
+
+
 def powers(unit):
-    return ", ".join(f"{label(p)}={p['amount']}" for p in unit.get("powers") or [])
+    return ", ".join(f"{label(p)}={power_value(p)}" for p in unit.get("powers") or [])
+
+
+def custom_targets(frame, index, card):
+    if card.get("target_type") != "CustomSingle":
+        return ""
+    targets = []
+    for option in frame.get("options", []):
+        command = option["command"]
+        args = command.get("args") or {}
+        if command.get("action") == "play_card" and args.get("card_index") == index and "target_index" in args:
+            targets.append(args["target_index"])
+    return f" targets={targets}"
 
 
 def card_label(card):
@@ -47,7 +66,7 @@ def compact(obs):
             intents = [(a["type"], a.get("damage"), a.get("hits")) for a in enemy["intents"]]
             print(i, label(enemy), "HP", enemy["hp"], "block", enemy["block"], intents, powers(enemy))
         for i, card in enumerate(raw["hand"]):
-            print(i, card_label(card), "cost", card_cost(card), "" if card.get("can_play") else "不可打出",
+            print(i, card_label(card) + custom_targets(frame, i, card), "cost", card_cost(card), "" if card.get("can_play") else "不可打出",
                   card.get("enchantment") or "")
         return
     if frame["screen"] == "MAP":

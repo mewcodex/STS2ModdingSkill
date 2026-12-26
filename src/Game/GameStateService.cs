@@ -1432,14 +1432,48 @@ internal static partial class GameStateService
             ?.GetField("SingleTargeting", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
             ?.GetValue(null) as IReadOnlyDictionary<TargetType, Func<Creature, Player, bool>>);
 
-    internal static bool HasCustomTarget(CardModel card) =>
-        !Enum.IsDefined(card.TargetType) && CustomTargets.Value?.ContainsKey(card.TargetType) == true;
+    // Bind the optional API once, but evaluate its current registration and predicate on each use.
+    private delegate bool TryAllowedTarget(TargetType type, Creature target, Player owner, out bool allowed);
+    private sealed record RitsuTargets(Func<TargetType, bool> IsSingle, TryAllowedTarget TryAllowed);
+    private static readonly Lazy<RitsuTargets?> Ritsu = new(() =>
+    {
+        var registry = AppDomain.CurrentDomain.GetAssemblies()
+            .FirstOrDefault(a => a.GetName().Name == "STS2-RitsuLib.Runtime")
+            ?.GetType("STS2RitsuLib.Combat.CardTargeting.CustomTargetTypeRegistry");
+        if (registry == null) return null;
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        try
+        {
+            var single = registry.GetMethod("IsCustomSingleTargetType", flags, null, [typeof(TargetType)], null);
+            var allowed = registry.GetMethod("TryIsAllowedSingleTarget", flags, null,
+                [typeof(TargetType), typeof(Creature), typeof(Player), typeof(bool).MakeByRefType()], null);
+            if (single != null && allowed != null)
+                return new RitsuTargets(single.CreateDelegate<Func<TargetType, bool>>(), allowed.CreateDelegate<TryAllowedTarget>());
+            Log.Warn("[Sts2ModelPlayer] Unsupported RitsuLib single-target API.");
+        }
+        catch (Exception ex) { Log.Warn($"[Sts2ModelPlayer] RitsuLib targeting unavailable: {ex.Message}"); }
+        return null;
+    });
+
+    internal static bool HasCustomTarget(CardModel card)
+    {
+        var type = card.TargetType;
+        if (Enum.IsDefined(type)) return false;
+        try { return CustomTargets.Value?.ContainsKey(type) == true || Ritsu.Value?.IsSingle(type) == true; }
+        catch { return false; }
+    }
 
     internal static bool AllowsCustomTarget(CardModel card, Creature target)
     {
-        if (!target.IsAlive || CustomTargets.Value is not { } registry || !registry.TryGetValue(card.TargetType, out var accepts))
-            return false;
-        try { return accepts(target, card.Owner); }
+        if (!target.IsAlive) return false;
+        try
+        {
+            var type = card.TargetType;
+            if (CustomTargets.Value?.TryGetValue(type, out var accepts) == true)
+                return accepts(target, card.Owner);
+            return Ritsu.Value is { } api && api.IsSingle(type)
+                && api.TryAllowed(type, target, card.Owner, out var allowed) && allowed;
+        }
         catch { return false; }
     }
 
@@ -3421,6 +3455,7 @@ internal static partial class GameStateService
                 power_id = string.IsNullOrWhiteSpace(idEntry) ? "unknown_power" : idEntry,
                 name = string.IsNullOrWhiteSpace(title) ? idEntry : title,
                 amount = amount,
+                visible_amount = GetReflectedNullableIntProperty(power, "DisplayAmount"),
                 is_debuff = isDebuff
             });
             index += 1;
@@ -5281,6 +5316,8 @@ internal sealed class CombatPowerPayload
     public string name { get; init; } = string.Empty;
 
     public int? amount { get; init; }
+
+    public int? visible_amount { get; init; }
 
     public bool is_debuff { get; init; }
 }

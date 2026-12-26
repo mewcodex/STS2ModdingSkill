@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Sts2ModelPlayer</AssemblyName>
-    <Version>0.2.6</Version>
+    <Version>0.2.7</Version>
     <!-- A source ZIP and a checkout must produce the same distributable DLL. -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Sts2GameDir Condition="'$(Sts2GameDir)' == ''">$(STS2_GAME_DIR)</Sts2GameDir>

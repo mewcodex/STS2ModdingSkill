@@ -514,8 +514,15 @@ internal static partial class GameStateService
         p.Id.Entry.Contains("HIDDEN_INTENT") || p.Id.Entry.Contains("HIDE_INTENT") ||
         p.Id.Entry.Contains("INTENT_HIDDEN"));
 
+    // A mod can compute icon text from turn counters unrelated to Amount.
+    private static int? VisibleAmount(PowerModel power)
+    {
+        try { return power.DisplayAmount; }
+        catch { return null; }
+    }
+
     private static object[] PublicPowers(Creature creature) => creature.Powers.Select(p => (object)new {
-        id = p.Id.ToString(), name = p.Id.Entry, amount = p.Amount,
+        id = p.Id.ToString(), name = p.Id.Entry, amount = p.Amount, visible_amount = VisibleAmount(p),
     }).ToArray();
 
     private static Dictionary<string, object?> PublicCard(CardModel card, int index, List<Creature>? targets = null)

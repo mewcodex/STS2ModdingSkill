@@ -95,7 +95,7 @@ def short(value):
     keys = ("index", "id", "name", "cost", "card_cost", "energy_cost", "costs_x",
             "star_cost", "star_costs_x", "upgraded", "is_upgraded",
             "description", "target_type", "price", "x", "y", "room_type",
-            "hp", "max_hp", "block", "intents", "vars", "amount", "powers")
+            "hp", "max_hp", "block", "intents", "vars", "amount", "visible_amount", "powers")
     result = {k: value[k] for k in keys if k in value}
     for k in ("id", "name"):
         if k in result and result[k]:
@@ -109,13 +109,13 @@ def show(obs):
     print(frame["screen"], frame.get("reason"), "ready", obs["control"]["ready"], raw.get("context"))
     p = raw.get("player", {})
     if frame["screen"] == "COMBAT" and raw.get("hand") is not None:
-        print(f"Draw {raw.get('draw_pile_count')}  HP {p.get('hp')}/{p.get('max_hp')}  Block {p.get('block')}  Powers {[(x['id'].split('.')[-1], x['amount']) for x in p.get('powers', [])]}  Potions {[(x['index'], short(x)['id']) for x in p.get('potions', [])]}")
-        from g import card_cost, resources
+        from g import card_cost, resources, powers, custom_targets
+        print(f"Draw {raw.get('draw_pile_count')}  HP {p.get('hp')}/{p.get('max_hp')}  Block {p.get('block')}  Powers {powers(p)}  Potions {[(x['index'], short(x)['id']) for x in p.get('potions', [])]}")
         resources(raw)
         for i, enemy in enumerate(raw.get("enemies", [])):
             intents = [(x["type"], {"total_damage": x["damage"], "hits": x["hits"]}) for x in enemy["intents"]]
-            print(i, short(enemy)["id"], enemy["hp"], "+", enemy["block"], intents, [(x['id'].split('.')[-1], x['amount']) for x in enemy.get('powers', [])])
-        print("Hand", " | ".join(f"{i} {short(card)['id']}{'+' if card['upgraded'] else ''} @{card_cost(card)}" for i, card in enumerate(raw["hand"])))
+            print(i, short(enemy)["id"], enemy["hp"], "+", enemy["block"], intents, powers(enemy))
+        print("Hand", " | ".join(f"{i} {short(card)['id']}{'+' if card['upgraded'] else ''} @{card_cost(card)}{custom_targets(frame, i, card)}" for i, card in enumerate(raw["hand"])))
         return
     print("player", {k: p[k] for k in ("hp", "max_hp", "block", "gold", "deck_size", "powers", "potions") if k in p})
     for key, val in raw.items():
