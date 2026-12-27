@@ -232,7 +232,8 @@ internal static partial class GameStateService
             var chosen = grid == null ? null : BridgeDeckSelectedCards(grid);
             var selectedCount = chosen?.Count ?? selected.selected_count;
             var handSelection = selected.kind.StartsWith("combat_hand");
-            var flexibleGrid = grid is NSimpleCardSelectScreen or NCombatPileCardSelectScreen or NDeckEnchantSelectScreen;
+            var flexibleGrid = grid is NSimpleCardSelectScreen or NCombatPileCardSelectScreen
+                or NDeckEnchantSelectScreen or NDeckTransformSelectScreen or NDeckCardSelectScreen;
             if ((minimum != 1 || maximum != 1 || selectedCount != 0) && !handSelection &&
                 (chosen == null || (minimum != maximum && !flexibleGrid)))
             {
@@ -244,13 +245,13 @@ internal static partial class GameStateService
             if (canConfirm)
                 frame.Add("confirm_selection", "confirm_selection");
             var canSkip = canConfirm && selectedCount == 0 && minimum == 0;
-            var holders = GetDeckSelectionOptions(screen);
+            var choices = GetDeckSelectionOptions(screen);
             if (chosen != null)
-                raw["selected_indices"] = Enumerable.Range(0, holders.Count)
-                    .Where(i => chosen.Contains(holders[i].CardModel!)).ToArray();
+                raw["selected_indices"] = Enumerable.Range(0, choices.Count)
+                    .Where(i => chosen.Contains(choices[i].Card)).ToArray();
             raw["can_confirm"] = canConfirm;
             raw["decision"] = "card_select";
-            raw["cards"] = holders.Select((h, i) => PublicCard(h.CardModel!, i)).ToArray();
+            raw["cards"] = choices.Select((choice, i) => PublicCard(choice.Card, i)).ToArray();
             raw["min_select"] = minimum;
             raw["max_select"] = maximum;
             raw["selected_count"] = selectedCount;
@@ -267,10 +268,10 @@ internal static partial class GameStateService
                 source_id = "unknown", min_select = minimum, max_select = maximum,
                 can_skip = canSkip, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
             };
-            for (var i = 0; i < holders.Count; i++)
+            for (var i = 0; i < choices.Count; i++)
             {
-                frame.Identities.Add(holders[i].CardModel!);
-                if (chosen == null || (selectedCount < maximum && !chosen.Contains(holders[i].CardModel!)))
+                frame.Identities.Add(choices[i].Card);
+                if (chosen == null || (selectedCount < maximum && !chosen.Contains(choices[i].Card)))
                     frame.Add("select_cards", "select_deck_card", new { indices = i.ToString() }, option: i);
             }
         }
@@ -498,9 +499,9 @@ internal static partial class GameStateService
         : null;
 
     internal static bool BridgeGridCanConfirm(NCardGridSelectionScreen screen) =>
-        screen is NDeckEnchantSelectScreen
+        screen is NDeckEnchantSelectScreen or NDeckTransformSelectScreen
             ? screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("Confirm") is { IsEnabled: true, Visible: true }
-            : screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen)
+            : screen is (NSimpleCardSelectScreen or NCombatPileCardSelectScreen or NDeckCardSelectScreen)
         && screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton>("%Confirm") is { IsEnabled: true };
 
     // Inspect the native set after the click. An enabled Confirm means "may stop",

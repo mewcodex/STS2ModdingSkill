@@ -1138,6 +1138,12 @@ internal static class GameActionService
         };
     }
 
+    // The native grid's HolderPressed handler delegates to this virtual method.
+    // Invoke the same handler for off-screen cards without scrolling, creating a
+    // fake holder, or editing the screen's selection/confirmation state.
+    private static readonly MethodInfo? GridCardClicked = typeof(NCardGridSelectionScreen)
+        .GetMethod("OnCardClicked", BindingFlags.Instance | BindingFlags.NonPublic, [typeof(CardModel)]);
+
     private static async Task<ActionResponsePayload> ExecuteSelectDeckCardAsync(ActionRequest request)
     {
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
@@ -1175,7 +1181,7 @@ internal static class GameActionService
         var selected = options[request.option_index.Value];
         if (isCombatHandSelection)
         {
-            if (selected is not NHandCardHolder handHolder)
+            if (selected.Holder is not NHandCardHolder handHolder)
             {
                 throw new ApiException(503, "state_unavailable", "Combat hand selection holder is unavailable.", new
                 {
@@ -1191,9 +1197,29 @@ internal static class GameActionService
                 handHolder);
             combatHand.Call(NPlayerHand.MethodName.CheckIfSelectionComplete);
         }
+        else if (currentScreen is NCardGridSelectionScreen gridScreen)
+        {
+            var grid = gridScreen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.Cards.NCardGrid>("%CardGrid");
+            var index = request.option_index.Value;
+            if (grid == null || !grid.IsVisibleInTree() || index >= grid.SortedCards.Count ||
+                !ReferenceEquals(grid.SortedCards[index], selected.Card))
+                throw new ApiException(409, "invalid_target", "Card grid changed. Observe again.");
+
+            var holder = grid.GetCardHolder(selected.Card);
+            if (holder != null && holder.IsVisibleInTree() && ReferenceEquals(holder.CardModel, selected.Card))
+                holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
+            else if (GridCardClicked != null)
+                GridCardClicked.Invoke(gridScreen, [selected.Card]);
+            else
+                throw new ApiException(503, "state_unavailable", "Native grid selection is unavailable.");
+        }
+        else if (selected.Holder is { } otherHolder)
+        {
+            otherHolder.EmitSignal(NCardHolder.SignalName.Pressed, otherHolder);
+        }
         else
         {
-            selected.EmitSignal(NCardHolder.SignalName.Pressed, selected);
+            throw new ApiException(409, "invalid_target", "Selection holder is unavailable.");
         }
 
         var stable = currentScreen switch

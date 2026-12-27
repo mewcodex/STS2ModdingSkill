@@ -23,6 +23,7 @@ using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Multiplayer.Game.Lobby;
 using MegaCrit.Sts2.Core.MonsterMoves.Intents;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -1079,19 +1080,28 @@ internal static partial class GameStateService
             .ToArray();
     }
 
-    public static IReadOnlyList<NCardHolder> GetDeckSelectionOptions(IScreenContext? currentScreen)
+    internal readonly record struct SelectionOption(CardModel Card, NCardHolder? Holder);
+
+    internal static IReadOnlyList<SelectionOption> GetDeckSelectionOptions(IScreenContext? currentScreen)
     {
-        if (currentScreen is NCardsViewScreen)
+        if (currentScreen is NCardGridSelectionScreen screen)
         {
-            return Array.Empty<NCardHolder>();
+            // Grid holders are recycled as the user scrolls. The grid owns the
+            // filtered and sorted choices, including cards without a holder.
+            var grid = screen.GetNodeOrNull<NCardGrid>("%CardGrid");
+            if (grid == null || !grid.IsVisibleInTree())
+                return Array.Empty<SelectionOption>();
+            return grid.SortedCards.Select(card => new SelectionOption(card, null)).ToArray();
         }
 
-        if (currentScreen is NCardGridSelectionScreen cardSelectScreen)
-        {
-            return GetVisibleGridCardHolders(cardSelectScreen)
-                .Cast<NCardHolder>()
-                .ToArray();
-        }
+        return GetSelectionHolders(currentScreen)
+            .Select(h => new SelectionOption(h.CardModel!, h)).ToArray();
+    }
+
+    private static IReadOnlyList<NCardHolder> GetSelectionHolders(IScreenContext? currentScreen)
+    {
+        if (currentScreen is NCardsViewScreen)
+            return Array.Empty<NCardHolder>();
 
         if (currentScreen is NChooseACardSelectionScreen chooseCardScreen)
         {
@@ -2973,7 +2983,7 @@ internal static partial class GameStateService
             selected_count = combatHandSelection.SelectedCount,
             requires_confirmation = combatHandSelection.RequiresConfirmation,
             can_confirm = combatHandSelection.CanConfirm,
-            // BridgeObservation projects the holders once via PublicCard. Avoid formatting unbound localization templates here.
+            // BridgeObservation projects the options once via PublicCard. Avoid formatting unbound localization templates here.
         };
     }
 
