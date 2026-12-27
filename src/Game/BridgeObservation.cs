@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Rooms;
@@ -290,6 +291,7 @@ internal static partial class GameStateService
                 id = p.ModelId.ToString(), hp = p.CurrentHp, max_hp = p.MaxHp,
                 block = p.Block, powers = PublicPowers(p),
             }).ToArray();
+            AddPublicCommands(raw, player);
             raw["hand"] = pcs!.Hand.Cards.Select((c, i) => PublicCard(c, i, enemies)).ToArray();
             raw["enemies"] = enemies.Select((e, i) => new {
                 instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
@@ -526,6 +528,24 @@ internal static partial class GameStateService
         id = p.Id.ToString(), name = p.Id.Entry, amount = p.Amount, visible_amount = VisibleAmount(p),
     }).ToArray();
 
+    // Optional public pile. Only read the display list, never invoke a selection or RNG helper.
+    private static void AddPublicCommands(Dictionary<string, object?> raw, Player player)
+    {
+        var api = player.Character.GetType().Assembly.GetType("TheTide.Scripts.hook.CustomSelectCmd");
+        if (api == null) return;
+        try
+        {
+            var read = api.GetMethod("Commands", BindingFlags.Public | BindingFlags.Static, [typeof(Player)]);
+            if (read?.Invoke(null, [player]) is IEnumerable<CardModel> cards)
+            {
+                raw["commands"] = cards.Select((card, i) => PublicCard(card, i)).ToArray();
+                return;
+            }
+        }
+        catch (Exception) { /* Incompatible optional mod. Keep the rest of the observation. */ }
+        raw["commands_unavailable"] = true;
+    }
+
     private static Dictionary<string, object?> PublicCard(CardModel card, int index, List<Creature>? targets = null)
     {
         var result = new Dictionary<string, object?> {
@@ -541,6 +561,13 @@ internal static partial class GameStateService
         };
         try { result["description"] = card.Description.GetRawText(); }
         catch { result["description"] = ""; }
+        // The shared token's localization is empty. Its public pile text includes the
+        // effects of this specific instance, including multiple effects on one token.
+        if (card.Id.Entry == "THE_TIDE_CARD_COMMAND_CARD")
+        {
+            try { result["description"] = card.GetDescriptionForPile(card.Pile?.Type ?? PileType.None); }
+            catch (Exception) { /* Keep any raw text if the display hook is unavailable. */ }
+        }
         if (card.Enchantment != null) {
             result["enchantment"] = card.Enchantment.Id.ToString();
             result["enchantment_amount"] = card.Enchantment.Amount;

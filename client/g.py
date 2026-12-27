@@ -6,6 +6,10 @@ def label(item):
     return item.get("name") or item.get("id", "").split(".")[-1]
 
 
+def card_text(card):
+    return re.sub(r"\[/?[a-z]+\]|:diff\(\)", "", card.get("description") or "").replace("\n", " ")
+
+
 def power_value(p):
     amount, visible = p["amount"], p.get("visible_amount")
     if visible is None or visible == amount:
@@ -62,6 +66,12 @@ def compact(obs):
         print("turn", ctx["round"], "energy", ctx["energy"], "block", player["block"],
               "draw", raw.get("draw_pile_count"), powers(player))
         resources(raw)
+        if raw.get("commands_unavailable"):
+            print("命令堆暂不可读")
+        elif "commands" in raw:
+            print("命令堆", len(raw["commands"]))
+            for i, card in enumerate(raw["commands"]):
+                print(f"  [{i}]", card_text(card) or label(card))
         for i, enemy in enumerate(raw["enemies"]):
             intents = [(a["type"], a.get("damage"), a.get("hits")) for a in enemy["intents"]]
             print(i, label(enemy), "HP", enemy["hp"], "block", enemy["block"], intents, powers(enemy))
@@ -86,8 +96,8 @@ def compact(obs):
         if "can_confirm" in raw:
             print("可确认" if raw["can_confirm"] else "尚不可确认")
         for i, card in enumerate(raw["cards"]):
-            text = re.sub(r"\[/?[a-z]+\]|:diff\(\)", "", card.get("description") or "")
-            print(i, ("[已选] " if i in chosen else "") + card_label(card), card_cost(card), text.replace("\n", " "), card.get("stats"),
+            text = card_text(card)
+            print(i, ("[已选] " if i in chosen else "") + card_label(card), card_cost(card), text, card.get("stats"),
                   card.get("keywords"), card.get("enchantment"))
         return
     if frame["screen"] == "SHOP" and "cards" in raw:

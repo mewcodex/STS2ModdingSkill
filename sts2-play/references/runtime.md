@@ -70,6 +70,7 @@ python -X utf8 step.py $stamp 'card:2:防御'
 - 新版 step.py 按手牌下标列出 `affliction`，并提示昏眩和魂缚。自写精简界面可逐行打印 `step.hand_effects(view)`，其中 view 是过滤后的观察。标记范围包括当前不可打的牌，是否可打仍查 options。不要把 affliction_amount 当成剩余出牌次数，也别把能力的 amount 当成所有内部计数。桥接缺少公开计数时，按已发生的命中或出牌逐次记，无法确定就保留不确定性。
 - 卡面变量按名称匹配 stats，别把数值列表按出现顺序填回描述。比如先写获得拉伸再写抽牌，返回字段可能先列抽牌数。区分基础值、当前预览和实际变化。商店另分 card_cost（费用）与 cost（售价）。
 - step.py 的精简界面会截断长事件或遗漏部分选项。以最新 frame.options 和实际效果为准。step.py 对选牌按 indices 显示名称，确认和跳过仍是独立操作。
+- 同名选项要核对当前说明和下标。单人桥接 0.2.9 的命令堆在 `raw.commands`，只供查看。弹窗可能换序或只给出部分候选，按 `raw.cards` 的效果和本次菜单选，别沿用堆里的序号。`commands_unavailable` 表示读取失败，不能当作空堆。
 - 桥接 0.2.3 的通用网格与战斗牌堆用 raw.selected_indices 标注已选牌在当前列表中的下标。达到上限后自动提交。未选满时，想提前结束就看 raw.can_confirm 和菜单中的 confirm_selection。允许选零张时，直接确认就是本次不选。单选仍按原方式提交。
 - 卡牌奖励中，skip_card_reward 只代表原生跳过。其他可用按钮各有 choose_reward_alternative 动作，按 args.label 核对名称和 args.alternative_index 位置。献祭会消耗奖励，重掷后要重新观察候选牌。
 - 多选每次用最新 options 中的 indices 对照 raw.cards。已选项消失后，菜单序号会移动，牌表也可能重排。重名时看升级、附魔和实例。每选一次核对已选项、剩余数量和确认条件。特殊按钮用语义、目标身份和本次 stamp 绑定，按钮消失时停止，不沿用旧序号。不要让连续命令自动采用中间未经检查的新 stamp。
