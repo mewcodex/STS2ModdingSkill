@@ -1,6 +1,6 @@
 ---
 name: sts2modding
-description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技能，涵盖环境搭建、最小可运行模组、角色原型和按需查阅的构建与工坊流程。维护、调试或迁移成熟模组时，优先使用项目自身的架构和流程。
+description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技能，涵盖环境搭建、最小可运行模组、角色原型、卡池设计、平衡性测试、构建与工坊流程。维护、调试或迁移成熟模组时，优先使用项目自身的架构和流程。
 ---
 
 # STS2 Modding 起步指南
@@ -44,6 +44,8 @@ description: Slay the Spire 2（STS2、杀戮尖塔 2）模组开发的起步技
 | 抽牌溢出、复制、触发次数、临时生命 | [抽牌与复制](references/character-manual.md#连续抽牌选取与复制的顺序) · [触发单位](references/character-manual.md#同名状态出牌次数与命中次数) · [承伤与离场](references/character-manual.md#伤害临时生命与非胜利结算) |
 | 玩家觉得几张牌作用相同、越打越缺攻防 | [用同一手牌比较原版效果](references/character-manual.md#用同一手牌比较最近的原版效果) · [按对象分析消耗](references/card-pools.md#卡池成分分析) |
 | 从 v0.114 升至 v0.115、维护跨版本支持或迁移文本覆盖 | [版本迁移](references/version-migration.md) · [旋律的失去与重新获得](references/version-migration.md#旋律可以在同一回合失去并重新获得) |
+| 流派混搭、关键牌难凑、自动出牌互相挤占 | [借用另一种打法的组件](references/character-manual.md#借用另一种打法的组件) · [奖励能否凑齐](references/card-pools.md#两张牌能否及时凑齐) · [自动出牌的优先级](references/character-manual.md#自动出牌会挤掉什么) |
+| 开局很强，打长战却反复失守 | [定位连续防守的缺口](references/playtesting.md#定位连续防守的缺口) |
 | 查卡牌强度与抓取体验、按路线预算构筑、手打高进阶首领 | [playtesting.md](references/playtesting.md) |
 | 不加载、崩溃、卡死、断点、控制台、运行时探针 | [debugging.md](references/debugging.md) |
 | 回合与选牌时点、承伤、随机数、联机恢复与复制 | [state-and-multiplayer.md](references/state-and-multiplayer.md) |
