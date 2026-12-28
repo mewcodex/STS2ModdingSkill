@@ -101,8 +101,57 @@ def boss_line(view):
     return line
 
 
+def combat_checks(view):
+    """Display public counters and legal hand slots. Never decide or send a move."""
+    frame = view["frame"]
+    raw = frame.get("raw") or {}
+    if frame["screen"] != "COMBAT":
+        return
+    hand = raw.get("hand") or []
+    for enemy in raw.get("enemies") or []:
+        for power in enemy.get("powers") or []:
+            pid = power.get("id")
+            value = power.get("visible_amount")
+            if pid == "POWER.SANDPIT_POWER":
+                # Older bridges only report the actual countdown for Sandpit.
+                if value is None:
+                    value = power.get("amount")
+                escape = [i for i, c in enumerate(hand) if c.get("id") == "CARD.FRANTIC_ESCAPE"]
+                note = f" · 狂乱逃离 hand{escape}" if escape else ""
+                yield f"沙坑 {value if value is not None else '?'} · 归零致死，格挡无效{note}"
+            elif pid == "POWER.WITHERING_PRESENCE_POWER":
+                # amount is the period, not the number of plays remaining.
+                left = value if value is not None else "?"
+                yield f"凋萎存在 · 距触发 {left} 张，检查额外出牌"
+    for power in (raw.get("player") or {}).get("powers") or []:
+        pid = power.get("id")
+        if pid == "POWER.SLOTH_POWER":
+            used = power.get("visible_amount")
+            cap = power.get("amount")
+            if used is not None and cap is not None:
+                yield f"懒惰 · 本轮已出 {used}/{cap} 张"
+            else:
+                yield "懒惰 · 核对本轮已出张数和上限"
+        elif pid == "POWER.TENDER_POWER":
+            yield "柔嫩 · 出牌后重看力量、敏捷和后续多段"
+    withers = [str((c.get("stats") or {}).get("damage", "?"))
+               for c in hand if c.get("id") == "CARD.WITHER"]
+    if withers:
+        yield "凋萎 · 手牌面值 " + "、".join(withers) + "，核对回合末效果"
+    if (raw.get("context") or {}).get("energy") == 0:
+        slots = set()
+        for opt in frame.get("options") or []:
+            cmd = opt.get("command") or {}
+            i = (cmd.get("args") or {}).get("card_index")
+            if cmd.get("action") == "play_card" and isinstance(i, int) and 0 <= i < len(hand):
+                slots.add(i)
+        if slots:
+            yield f"能量为 0，仍可出 hand{sorted(slots)} · 核对代价再决定是否停手"
+
+
 def hand_effects(view):
-    """Group visible card afflictions by hand slot, including unplayable cards."""
+    """Keep combat warnings and visible afflictions together in compact displays."""
+    yield from combat_checks(view)
     frame = view["frame"]
     raw = frame.get("raw") or {}
     if frame["screen"] != "COMBAT":
