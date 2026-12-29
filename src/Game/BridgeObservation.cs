@@ -15,6 +15,7 @@ using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
+using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Runs;
@@ -115,7 +116,7 @@ internal static partial class GameStateService
             if(frame.options.Count>0)frame.reason="decision_available";
             return frame;
         }
-        if (frame.screen is "MAIN_MENU" or "CHARACTER_SELECT" or "CARDS_VIEW" or "UNKNOWN")
+        if (frame.screen is "MAIN_MENU" or "CHARACTER_SELECT" or "UNKNOWN")
         {
             frame.reason = "manual_or_unsupported_screen";
             return frame;
@@ -187,6 +188,24 @@ internal static partial class GameStateService
             };
         }
         frame.raw = raw;
+        // A results overlay (e.g. Pandora's Box) blocks the room underneath.
+        // Never offer room actions or treat the displayed cards as selectable.
+        if (frame.screen == "CARDS_VIEW")
+        {
+            raw["decision"] = "cards_view";
+            if (GetCardsViewCloseButton(screen) is not { } closeButton)
+            {
+                frame.reason = "waiting_for_cards_view_close";
+                return frame;
+            }
+            if (screen is NSimpleCardsViewScreen results &&
+                results.GetNodeOrNull<NCardGrid>("CardGrid") is { } grid && grid.IsVisibleInTree())
+                raw["cards"] = grid.CurrentlyDisplayedCards.Select((c, i) => PublicCard(c, i)).ToArray();
+            frame.Identities.Add(closeButton);
+            frame.Add("close_cards_view", "close_cards_view");
+            frame.reason = "decision_available";
+            return frame;
+        }
         if (screen is NChooseABundleSelectionScreen bundleScreen)
         {
             raw["decision"] = "card_bundle";

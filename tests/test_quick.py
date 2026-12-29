@@ -133,6 +133,20 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("未知", capture(brief.overview, view))
         self.assertEqual(raw["enemies"][0]["current_move"], "secret")
 
+    def test_cards_view_is_read_only(self):
+        o = state()
+        close = option("close_cards_view")
+        o["frame"].update(screen="CARDS_VIEW", raw=dict(decision="cards_view",
+                          cards=[dict(id="CARD.NEW", name="新牌", index=0)]), options=[close])
+        s = capture(brief.overview, o)
+        self.assertIn("仅查看 c0新牌", s)
+        self.assertIn("0=关闭卡牌预览", s)
+        self.assertEqual(step.resolve(o, step.key(o), "0"), close)
+        with self.assertRaises(ValueError):
+            step.resolve(o, step.key(o), "card:0:CARD.NEW")
+        o["frame"]["options"] = []
+        self.assertNotIn("关闭卡牌预览", capture(brief.overview, o))
+
     def test_large_picker(self):
         o = state()
         o["frame"].update(screen="CARD_SELECTION",

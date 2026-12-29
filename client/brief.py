@@ -91,6 +91,8 @@ def menu(frame):
             desc = prefix + str(args[key])
         elif action in ("use_potion", "discard_potion") and "potion_index" in args:
             desc = ("喝" if action == "use_potion" else "弃药") + str(args["potion_index"]) + target(args)
+        elif action == "close_cards_view":
+            desc = "关闭卡牌预览"
         elif action == "panel_action":
             desc = f"{args['panel']}/{args['button']}{target(args)}"
         elif action == "ui_proceed_rewards" and raw.get("rewards"):
@@ -155,6 +157,8 @@ def overview(view, show_boss=True, short=False):
             print(line)
         if screen == "CARD_SELECTION":
             candidates(raw, picks)
+        elif screen == "CARDS_VIEW" and raw.get("cards"):
+            print("仅查看", " ".join(f"c{i}{item(c)}" for i, c in enumerate(raw["cards"])))
         elif screen == "SHOP" and "cards" in raw:
             for key in ("cards", "relics", "potions"):
                 print(key, " ".join(f"{c['index']}{item(c) if key=='cards' else g.label(c)}"

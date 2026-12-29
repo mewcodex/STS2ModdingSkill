@@ -628,7 +628,7 @@ internal static partial class GameStateService
 
     public static bool CanCloseCardsView(IScreenContext? currentScreen)
     {
-        return GetCardsViewBackButton(currentScreen) != null;
+        return GetCardsViewCloseButton(currentScreen) != null;
     }
 
     public static bool CanConfirmSelection(IScreenContext? currentScreen)
@@ -1393,19 +1393,21 @@ internal static partial class GameStateService
             .FirstOrDefault(IsProceedButtonUsable);
     }
 
-    public static NButton? GetCardsViewBackButton(IScreenContext? currentScreen)
+    public static NButton? GetCardsViewCloseButton(IScreenContext? currentScreen)
     {
         if (currentScreen is not NCardsViewScreen cardsViewScreen)
         {
             return null;
         }
 
-        var backButton = cardsViewScreen.GetNodeOrNull<NButton>("BackButton");
-        return backButton != null &&
-            GodotObject.IsInstanceValid(backButton) &&
-            backButton.IsVisibleInTree() &&
-            backButton.IsEnabled
-            ? backButton
+        // Simple results disable BackButton and connect ConfirmButton to the return handler.
+        var path = cardsViewScreen is NSimpleCardsViewScreen ? "ConfirmButton" : "BackButton";
+        var button = cardsViewScreen.GetNodeOrNull<NButton>(path);
+        return button != null &&
+            GodotObject.IsInstanceValid(button) &&
+            button.IsVisibleInTree() &&
+            button.IsEnabled
+            ? button
             : null;
     }
 

@@ -1309,14 +1309,14 @@ internal static class GameActionService
             });
         }
 
-        var backButton = GameStateService.GetCardsViewBackButton(currentScreen)
-            ?? throw new ApiException(503, "state_unavailable", "Cards view back button is unavailable.", new
+        var closeButton = GameStateService.GetCardsViewCloseButton(currentScreen)
+            ?? throw new ApiException(503, "state_unavailable", "Cards view close button is unavailable.", new
             {
                 action = "close_cards_view",
                 screen
             }, retryable: true);
 
-        backButton.ForceClick();
+        closeButton.ForceClick();
         var stable = await WaitForCardsViewCloseAsync(TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload
