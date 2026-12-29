@@ -17,6 +17,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 奖 chain gold potion relic card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
 选 c 编号取首屏，只有计划好选哪几张并确认时才写末尾 confirm。中断按新屏重看，不重发。
 图 空奖励页 next 接预选地图时自动复核，建议写明类型 map:3:4:RestSite。换幕或换首领时停下。
+店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
 战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
 查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
 收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。

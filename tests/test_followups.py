@@ -174,6 +174,41 @@ class TestFollowups(unittest.TestCase):
             run(api,"chain c1 c2" if zone != "discard" else "chain c1 confirm")
             self.assertEqual(len(api.calls),1)
 
+    def test_leave_shop_and_proceed(self):
+        a=screen("SHOP","shop",[option("buy_card",card_index=1),option("leave_room")])
+        b=screen("SHOP","navigation",[option("ui_proceed")])
+        cmd="chain leave next map:4:1:Monster"
+        api=Recorded(a,b,nav(),nav())
+        self.assertEqual(run(api,cmd),"completed")
+        self.assertEqual([c["action"] for c in api.calls],["leave_room","ui_proceed","select_map_node"])
+        for wrong in ("chain 1 map:4:1", "chain 0 map:4:1", "chain leave map:4:1", "chain leave card"):
+            api=Recorded(a,b,nav())
+            with self.assertRaises(ValueError):
+                run(api,wrong)
+            self.assertFalse(api.calls)
+        for bad in (a,nav(),screen("SHOP","shop",[option("buy_card",card_index=1)])):
+            api=Recorded(a,bad,nav())
+            self.assertIn("1/3",run(api,cmd))
+            self.assertEqual(len(api.calls),1)
+        api=Recorded(a,b,nav(),nav())
+        self.assertIn("2/3",run(api,cmd+"*"))
+        self.assertEqual(len(api.calls),2)
+        api=Partial(a,b,nav())
+        self.assertIn("1/3",run(api,cmd))
+        self.assertEqual(len(api.calls),1)
+
+    def test_proceed_index_does_not_accept_choices(self):
+        cmd="chain 0 map:4:1:Monster"
+        api=Recorded(proceed(),nav(),nav())
+        self.assertEqual(run(api,cmd),"completed")
+        for change in (dict(is_proceed=False),dict(cost=1),dict(will_kill_player=True)):
+            a=proceed()
+            a["frame"]["raw"]["options"][0].update(change)
+            api=Recorded(a,nav(),nav())
+            with self.assertRaises(ValueError):
+                run(api,cmd)
+            self.assertFalse(api.calls)
+
     def test_proceed_only_when_explicit(self):
         api=Recorded(proceed(),nav(),nav())
         self.assertEqual(run(api,"chain next map:4:1:Monster"),"completed")

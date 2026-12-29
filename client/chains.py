@@ -458,6 +458,10 @@ def reward_id(frame, token):
 
 def navigation(frame, token):
     screen, r = frame["screen"], frame["raw"]
+    if token == "leave":
+        require(screen == "SHOP" and r.get("decision") == "shop"
+                and not r.get("rewards") and not r.get("blocked_potion"), "仅用于商店离店")
+        return one(frame, "leave_room")
     if token in REWARDS:
         require(screen == "REWARD", "不在奖励页")
         rewards = [x for x in r.get("rewards") or [] if x["reward_type"] == REWARDS[token]]
@@ -499,18 +503,28 @@ def navigation(frame, token):
 
 
 def navigation_plan(obs, stamp, names):
-    # Only the first step can use a number, and only for a currently visible reward.
+    # Accept a visible, verified Proceed as an alias, never a generic event number.
+    f = obs["frame"]
+    if names[0] == "leave":
+        require(names[1] == "next" and (len(names)==2 or MAP.fullmatch(names[2])),
+                "离店用 chain leave next，可接 map:行:列")
+        navigation(f, "leave")
     if names[0].isdecimal():
         cmd = step.resolve(obs, stamp, names[0])["command"]
-        f = obs["frame"]
-        require(
-            f["screen"] == "CARD_SELECTION"
-            and f["raw"].get("decision") == "card_reward"
-            and cmd["action"] in ("select_card_reward", "skip_card_reward"),
-            "数字开头仅限当前卡奖",
-        )
+        if f["screen"]=="SHOP" and cmd["action"]=="leave_room":
+            raise ValueError("离店和继续是两步，用 chain leave next，可接 map:行:列")
+        if f["screen"] in ("EVENT","SHOP","REST","CHEST") and MAP.fullmatch(names[1]):
+            require(str(navigation(f,"next")) == names[0], "请单独确认该选项")
+            names = ["next", *names[1:]]
+        else:
+            require(
+                f["screen"] == "CARD_SELECTION"
+                and f["raw"].get("decision") == "card_reward"
+                and cmd["action"] in ("select_card_reward", "skip_card_reward"),
+                "数字开头仅限当前卡奖，或唯一的继续按钮接地图",
+            )
     for i, token in enumerate(names):
-        if not i and token.isdecimal():
+        if not i and (token.isdecimal() or token=="leave"):
             continue
         require(
             token in REWARDS or token in CHEST or token == "next" or MAP.fullmatch(token),
