@@ -137,6 +137,20 @@ class TestFollowups(unittest.TestCase):
         self.assertEqual([c["args"].get("indices") for c in api.calls],["1","2",None])
         self.assertEqual(api.calls[-1]["action"], "confirm_selection")
 
+    def test_optional_hand_discard_requires_exact_remainder(self):
+        for zone, drift, ok in [("hand", False, True), ("hand", True, False), ("deck", False, False)]:
+            a = optional_picker("ABC", zone=zone)
+            b = optional_picker("BC" if drift else "AC", [1], zone)
+            for obs in (a, b):
+                raw = obs["frame"]["raw"]
+                raw["max_select"] = 2
+                raw["selection_context"].update(purpose="discard", max_select=2)
+            api = Recorded(a, b, nav(), status="pending")
+            run(api, "chain c1 confirm")
+            self.assertEqual(len(api.calls), 2 if ok else 1)
+            if ok:
+                self.assertEqual(api.calls[-1]["action"], "confirm_selection")
+
     def test_confirm_after_exact_marks(self):
         for status in ("completed", "pending"):
             api = Recorded(optional_picker("ABCD",zone="deck"),

@@ -37,6 +37,16 @@ class SessionPortTest(unittest.TestCase):
                         ns["get_for_read"]("card h0 c0&x=2 sr02 sp0 s1 ssr1 sp0&x=1")
                     self.assertEqual(paths, ["/observation", "/observation?card_text=h2,p0,c5,d8,power",
                                              "/observation?card_text=reward,h0,sr2,sp0"])
+                    for ready, duration, count in [(False, 3, 1), (True, 0, 1), (True, 2, 3), (True, 99, 12)]:
+                        calls = []
+                        def observe(path):
+                            calls.append(path)
+                            return dict(control=dict(ready=True, counter_flashing=len(calls) <= duration),
+                                        frame=dict(screen="COMBAT"))
+                        with patch.dict(ns["get"].__globals__, request=observe, _remember_ready=lambda obs: None), \
+                                patch("time.sleep"):
+                            ns["get"](ready=ready)
+                        self.assertEqual(len(calls), count)
                 else:
                     with self.assertRaises(ValueError):
                         runpy.run_path(str(script))

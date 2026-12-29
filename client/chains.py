@@ -629,7 +629,9 @@ def planned_picker(first, chosen):
     src = first.get("selection_context") or {}
     if (not chosen or not first.get("can_skip") or not first.get("can_confirm")
             or first.get("min_select") != 0 or first.get("selected_count") != 0
-            or first.get("selected_indices") or src.get("purpose") != "combat_choice"
+            or first.get("selected_indices")
+            or not (src.get("purpose") == "combat_choice"
+                    or (src.get("purpose") == "discard" and src.get("source_zone") == "hand"))
             or src.get("provenance") != "gui_selector" or not src.get("in_combat")
             or src.get("source_zone") not in ("hand", "deck", "rows")
             or not src.get("can_skip") or src.get("min_select") != 0

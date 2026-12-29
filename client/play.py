@@ -77,8 +77,16 @@ def get_for_read(command):
 def get(ready=False, *, text_slots=()):
     slots = list(dict.fromkeys((["reward"] if reward_text else []) + list(text_slots)))[:64]
     path = "/observation" + ("?card_text=" + ",".join(slots) if slots else "")
-    for _ in range(70 if ready else 1):
+    flashes = 0
+    for attempt in range(70 if ready else 1):
         obs = request(path)
+        # An icon may still show its trigger threshold after the queue settles.
+        # Wait only on normal reads. Never defer an immediate verification read.
+        if (ready and attempt < 69 and flashes < 11 and obs["control"]["ready"]
+                and obs["control"].get("counter_flashing") and obs["frame"]["screen"] != "GAME_OVER"):
+            flashes += 1
+            time.sleep(0.09)
+            continue
         if not ready or obs["control"]["ready"] or obs["frame"]["screen"] == "GAME_OVER":
             _remember_ready(obs)
             return obs

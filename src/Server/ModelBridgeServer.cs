@@ -73,6 +73,7 @@ internal sealed class ModelBridgeServer : IDisposable
             protocol = Protocol,
             control = new {
                 session = _guard.Session, combat = _guard.Combat, revision = _guard.Revision,
+                counter_flashing = frame.CounterFlashing,
                 ready = _guard.Ready, busy = _guard.Busy, armed = _guard.Armed(Environment.TickCount64),
                 can_execute = _guard.Ready && _guard.Armed(Environment.TickCount64) && timing.remaining_wait_ms == 0,
             },

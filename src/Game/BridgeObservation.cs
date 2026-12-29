@@ -37,6 +37,7 @@ internal sealed class BridgeFrame
     // Identity guards are trusted control metadata, NEVER actor features.
     [JsonIgnore] public object? RunIdentity { get; set; }
     [JsonIgnore] public object? CombatIdentity { get; set; }
+    [JsonIgnore] public bool CounterFlashing { get; set; }
     [JsonIgnore] public List<object> Identities { get; } = new();
 
     public void Add(string semantic, string native, object? args = null,
@@ -144,6 +145,8 @@ internal static partial class GameStateService
             return frame;
         }
         var pcs = player.PlayerCombatState;
+        if (frame.CombatIdentity != null)
+            frame.CounterFlashing = player.Relics.Any(CounterFlashing);
         var enemies = combat?.Enemies.Where(e => e.IsAlive).ToList() ?? new List<Creature>();
         var bosses = VisibleBosses(run);
         var onMap = CanChooseMapNode(screen, run);
@@ -678,6 +681,21 @@ internal static partial class GameStateService
         Godot.GodotObject.IsInstanceValid(screen) && screen.IsInsideTree()
         && BridgeGridPrefs(screen) is { MaxSelect: > 1 } prefs
         && BridgeDeckSelectedCards(screen) is { } cards && cards.Count < prefs.MaxSelect;
+
+    // Several base game counters briefly display the trigger threshold while
+    // flashing. Only inspect the animation flag, never the underlying count.
+    private static readonly Dictionary<Type, FieldInfo?> FlashFlags = new();
+    private static bool CounterFlashing(RelicModel relic)
+    {
+        var type = relic.GetType();
+        if (type.Assembly != typeof(RelicModel).Assembly || !relic.ShowCounter) return false;
+        if (!FlashFlags.TryGetValue(type, out var flag))
+        {
+            flag = type.GetField("_isActivating", BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            FlashFlags[type] = flag;
+        }
+        return flag?.FieldType == typeof(bool) && flag.GetValue(relic) is true;
+    }
 
     private static bool HidesIntent(Creature c) => c.Powers.Any(p =>
         p.Id.Entry.Contains("HIDDEN_INTENT") || p.Id.Entry.Contains("HIDE_INTENT") ||
