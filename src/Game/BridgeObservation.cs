@@ -510,8 +510,8 @@ internal static partial class GameStateService
             var evt = BuildEventPayload(screen)!;
             raw["decision"] = "event_choice";
             raw["event_name"] = evt.event_id;
-            if (!string.IsNullOrWhiteSpace(evt.description))
-                raw["event_text"] = evt.description;
+            var body = BridgeEventText(screen as NEventRoom, evt.description);
+            if (!string.IsNullOrWhiteSpace(body)) raw["event_text"] = body;
             raw["options"] = evt.options;
             foreach (var o in evt.options.Where(o => !o.is_locked))
                 if (!(o.text_key.Contains("TEZCATARA", StringComparison.OrdinalIgnoreCase)
@@ -653,6 +653,37 @@ internal static partial class GameStateService
     {
         var index = enemies.IndexOf(node.Entity);
         return index >= 0 ? index : null;
+    }
+
+    private static string? BridgeEventText(NEventRoom? room, string? description)
+    {
+        if (!string.IsNullOrWhiteSpace(description)
+            && !description.EndsWith(".description", StringComparison.OrdinalIgnoreCase))
+            return description;
+        // Ancient dialogue is separate from the normal description. All lines are
+        // created up front, so never read a transparent or unrevealed line.
+        try
+        {
+            if (room?.Layout is not { } layout || !layout.IsVisibleInTree()) return null;
+            var body = layout.GetNodeOrNull<Godot.RichTextLabel>("%EventDescription");
+            if (body != null && body.IsVisibleInTree() && body.Modulate.A > 0
+                && !string.IsNullOrWhiteSpace(body.Text)
+                && !body.Text.EndsWith(".description", StringComparison.OrdinalIgnoreCase))
+                return body.Text;
+            if (layout is not MegaCrit.Sts2.Core.Nodes.Events.NAncientEventLayout
+                || layout.GetNodeOrNull<Godot.VBoxContainer>("%DialogueContainer") is not { } lines)
+                return null;
+            for (var i = lines.GetChildCount() - 1; i >= 0; i--)
+            {
+                if (lines.GetChild(i) is not MegaCrit.Sts2.Core.Nodes.Events.NAncientDialogueLine line
+                    || !line.IsVisibleInTree() || line.Modulate.A <= 0) continue;
+                var label = line.GetNodeOrNull<Godot.RichTextLabel>("%Text");
+                if (label != null && label.IsVisibleInTree() && label.Modulate.A > 0
+                    && !string.IsNullOrWhiteSpace(label.Text)) return label.Text;
+            }
+        }
+        catch (Exception) { /* Event layout detached during a transition. */ }
+        return null;
     }
 
     // Some targeting overlays reuse the hand's native confirmation button.

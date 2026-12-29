@@ -3136,7 +3136,8 @@ internal static partial class GameStateService
             {
                 event_id = SafeReadString(() => eventModel.Id?.Entry, "unknown"),
                 title = SafeReadString(() => eventModel.Title?.GetFormattedText()),
-                description = SafeReadString(() => eventModel.Description?.GetFormattedText()),
+                description = SafeReadString(() => eventModel.Description is { } body && body.Exists()
+                    ? body.GetFormattedText() : null),
                 is_finished = SafeReadBool(() => eventModel.IsFinished),
                 options = options.ToArray()
             };

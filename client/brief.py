@@ -305,6 +305,11 @@ def bundle_rows(raw):
     return [(f"包{b['index']}", b.get("cards") or []) for b in raw.get("bundles") or []]
 
 
+def event_body(raw):
+    text = g.plain_text(raw.get("event_text") or "").strip()
+    return "" if re.fullmatch(r"\S+\.description", text, re.I) else text
+
+
 def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False):
     frame = view["frame"]
     raw = frame.get("raw") or {}
@@ -377,9 +382,8 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                 print("标记", marks)
         elif raw.get("options"):
             print(raw.get("event_name") or screen)
-            if raw.get("event_text") and any(not v.get("description") and not v.get("is_proceed")
-                                             for v in raw["options"]):
-                body = g.plain_text(raw["event_text"])
+            if (body := event_body(raw)) and any(not v.get("description") and not v.get("is_proceed")
+                                                 for v in raw["options"]):
                 print(body if len(body) <= 240 else body[:240] + "… 用 event 读全文")
             for v in raw["options"]:
                 locked = v.get("is_locked") or v.get("is_enabled") is False
@@ -581,7 +585,7 @@ def inspect(view, query):
             print(token, label, text, compact(data) if full else
                   concise_details(data, text=text, token=token))
     elif op == "event":
-        print(g.plain_text(r.get("event_text") or "") or "当前无事件正文")
+        print(event_body(r) or "当前无事件正文")
     elif op == "resources":
         print(compact({key: r[key] for key in chains.RESOURCES if key in r}))
     elif op == "power":

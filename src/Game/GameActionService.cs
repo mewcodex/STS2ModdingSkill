@@ -4013,7 +4013,7 @@ internal static class GameActionService
     private static string BuildEventOptionSignature(EventModel eventModel)
     {
         string? text;
-        try { text = eventModel.Description?.GetFormattedText(); }
+        try { text = eventModel.Description is { } body && body.Exists() ? body.GetFormattedText() : null; }
         catch { text = null; } // Missing localization must not prevent a choice.
         return text + "\n" + string.Join(
             "|",

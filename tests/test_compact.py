@@ -362,6 +362,10 @@ class CompactTest(unittest.TestCase):
         self.assertNotIn("正文",capture(brief.overview,obs))
         raw.pop("event_text")
         self.assertIn("无事件正文",capture(brief.inspect,obs,"event"))
+        raw["event_text"] = "NEOW.pages.INITIAL.description"
+        raw["options"][0].update(description="")
+        self.assertNotIn("NEOW.pages",capture(brief.overview,obs))
+        self.assertIn("无事件正文",capture(brief.inspect,obs,"event"))
 
     def test_public_intents_and_hp(self):
         o = state()
