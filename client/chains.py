@@ -341,9 +341,15 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         if e["hp"] <= 0 or e["hp"] > hp:
             return False
     block = stats.get("block", 0)
-    if not whole_preview(block):
+    if (not basic and "b" in guard and type(guard["b"]) is int and guard["b"] >= 0
+            and type(block) is float and 0 <= block < 2**53):
+        # A fractional preview does not specify rounding. Only an explicit
+        # final block total can replace it, still checked against the real frame.
+        r["player"]["block"] = guard["b"]
+    elif not whole_preview(block):
         return False
-    r["player"]["block"] = guard.get("b", r["player"]["block"] + int(block))
+    else:
+        r["player"]["block"] = guard.get("b", r["player"]["block"] + int(block))
     for i, c in enumerate(r["hand"]):
         c["index"] = i
         # Losing affordability also disables unplayed expensive cards.

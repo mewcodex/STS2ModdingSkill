@@ -88,6 +88,14 @@ class Combat(unittest.TestCase):
             api = Recorded(a,b,c)
             run(api,"chain 1 3")
             self.assertEqual(len(api.calls), 2 if value == 5.0 else 1)
+        for value, guard, calls in [(3.75, "?b=3", 2), (3.75, "", 1), (3.75, "?b=4", 1),
+                                    (float("inf"), "?b=3", 1), (True, "?b=3", 1)]:
+            a,b,c = combat()
+            a["frame"]["raw"]["hand"][0]["preview_stats"]["block"] = value
+            b["frame"]["raw"]["player"]["block"] = 3
+            api = Recorded(a,b,c)
+            run(api, "chain 1 3" + guard)
+            self.assertEqual(len(api.calls), calls)
         a,b,c = combat()
         b["frame"]["raw"]["player"]["relics"] = [dict(id="RELIC.TEST")]
         api = Recorded(a,b,c)
