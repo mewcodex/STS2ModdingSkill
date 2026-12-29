@@ -24,7 +24,19 @@ class SessionPortTest(unittest.TestCase):
                 config.write_text(json.dumps(dict(url=f"http://127.0.0.1:{port}",pid=pid)))
                 (here/"session.json").write_text(json.dumps({} if expected is None else dict(bridge_port=expected)))
                 if success:
-                    self.assertEqual(runpy.run_path(str(script))["port"],port)
+                    ns = runpy.run_path(str(script))
+                    self.assertEqual(ns["port"],port)
+                    paths = []
+                    def respond(path):
+                        paths.append(path)
+                        return dict(control=dict(ready=False), frame=dict(screen="GAME_OVER"))
+                    with patch.dict(ns["get"].__globals__, request=respond):
+                        ns["get"]()
+                        ns["get_for_read"]("look card h2 p0 h2 c5 | detail d8 | power h9")
+                        ns["get"].__globals__["reward_text"] = True
+                        ns["get_for_read"]("card h0 c0&x=2")
+                    self.assertEqual(paths, ["/observation", "/observation?card_text=h2,c5,d8",
+                                             "/observation?card_text=reward,h0"])
                 else:
                     with self.assertRaises(ValueError):
                         runpy.run_path(str(script))

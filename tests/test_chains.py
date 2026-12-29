@@ -81,6 +81,35 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_after_play_upgrade_checks_all_other_fields(self):
+        for pile in ("discard_pile", "exhaust_pile"):
+            a, b, c = combat()
+            start, end = a["frame"]["raw"], b["frame"]["raw"]
+            for raw in (start, end):
+                raw["player"]["relics"] = [{"id": "RELIC.RAZOR_TOOTH"}]
+                raw["exhaust_pile"] = []
+            start["hand"][0].update(upgraded=False, type="Attack")
+            if pile == "exhaust_pile":
+                end[pile].append(end["discard_pile"].pop())
+            end[pile][-1].update(name="挥砍+", type="Attack", stats=dict(damage=7, hitcount=2))
+            api = Recorded(a, b, c)
+            self.assertEqual(run(api, "chain 1 3"), "completed")
+            for change in ("cost", "hp", "keywords", "stats", "id", "relic", "hand"):
+                x, y = copy.deepcopy((a, b))
+                raw = y["frame"]["raw"]
+                if change == "hp":
+                    raw["player"]["hp"] -= 1
+                elif change == "relic":
+                    for obs in (x, y):
+                        obs["frame"]["raw"]["player"]["relics"] = []
+                elif change == "hand":
+                    raw["hand"][0]["upgraded"] = True
+                else:
+                    raw[pile][-1][change] = dict(cost=2, keywords=["Retain"], stats={"damage":8}, id="OTHER")[change]
+                api = Recorded(x, y, c)
+                run(api, "chain 1 3")
+                self.assertEqual(len(api.calls), 1, change)
+
     def test_basic_normal_reason(self):
         api = Fake()
         self.assertEqual(run(api, "seq 1 3 2"), "completed")
@@ -230,6 +259,13 @@ def selection():
 
 
 class Navigation(unittest.TestCase):
+    def test_upgrade_suffix_is_required(self):
+        obs = screen("CARD_SELECTION", "card_select", [option("select_cards", indices="0")],
+                     cards=[dict(name="挥砍+", id="CARD.SWING", upgraded=True)])
+        with self.assertRaisesRegex(ValueError, "card:0:CARD.SWING"):
+            step.resolve(obs, step.key(obs), "card:0:挥砍")
+        self.assertEqual(step.resolve(obs, step.key(obs), "card:0:挥砍+"),
+                         step.resolve(obs, step.key(obs), "card:0:CARD.SWING"))
     def test_reindex_reward(self):
         api = Recorded(
             reward("Gold", "Potion", "Card"), reward("Potion", "Card"), reward("Card"), selection()

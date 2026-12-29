@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Combat;
@@ -68,7 +69,7 @@ internal static partial class GameStateService
     }
 
     // A fresh whitelist, not the upstream agent_view (which includes the run seed).
-    public static BridgeFrame BuildBridgeFrame()
+    public static BridgeFrame BuildBridgeFrame(BridgeCardText? text = null)
     {
         var frame = new BridgeFrame();
         var run = RunManager.Instance.DebugOnlyGetState();
@@ -151,7 +152,7 @@ internal static partial class GameStateService
                 hp = player.Creature.CurrentHp, max_hp = player.Creature.MaxHp,
                 block = player.Creature.Block, gold = player.Gold,
                 powers = PublicPowers(player.Creature),
-                deck = player.Deck.Cards.Select((c, i) => PublicCard(c, i)).ToArray(),
+                deck = player.Deck.Cards.Select((c, i) => { text?.Read("d", i, c); return PublicCard(c, i); }).ToArray(),
                 deck_size = player.Deck.Cards.Count,
                 relics = player.Relics.Select(r => new {
                     id = r.Id.ToString(), name = r.Id.Entry,
@@ -200,7 +201,7 @@ internal static partial class GameStateService
             }
             if (screen is NSimpleCardsViewScreen results &&
                 results.GetNodeOrNull<NCardGrid>("CardGrid") is { } grid && grid.IsVisibleInTree())
-                raw["cards"] = grid.CurrentlyDisplayedCards.Select((c, i) => PublicCard(c, i)).ToArray();
+                raw["cards"] = grid.CurrentlyDisplayedCards.Select((c, i) => { text?.Read("c", i, c); return PublicCard(c, i); }).ToArray();
             frame.Identities.Add(closeButton);
             frame.Add("close_cards_view", "close_cards_view");
             frame.reason = "decision_available";
@@ -288,7 +289,10 @@ internal static partial class GameStateService
                     .Where(i => chosen.Contains(choices[i].Card)).ToArray();
             raw["can_confirm"] = canConfirm;
             raw["decision"] = "card_select";
-            raw["cards"] = choices.Select((choice, i) => PublicCard(choice.Card, i)).ToArray();
+            raw["cards"] = choices.Select((choice, i) => {
+                text?.Read("c", i, choice.Card, choice.Holder);
+                return PublicCard(choice.Card, i);
+            }).ToArray();
             raw["min_select"] = minimum;
             raw["max_select"] = maximum;
             raw["selected_count"] = selectedCount;
@@ -328,7 +332,7 @@ internal static partial class GameStateService
                 block = p.Block, powers = PublicPowers(p),
             }).ToArray();
             AddPublicCommands(raw, player);
-            raw["hand"] = pcs!.Hand.Cards.Select((c, i) => PublicCard(c, i, enemies)).ToArray();
+            raw["hand"] = pcs!.Hand.Cards.Select((c, i) => { text?.Read("h", i, c); return PublicCard(c, i, enemies); }).ToArray();
             raw["enemies"] = enemies.Select((e, i) => new {
                 instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
                 max_hp = e.MaxHp, block = e.Block, is_hittable = e.IsHittable,
@@ -380,7 +384,10 @@ internal static partial class GameStateService
         {
             raw["decision"] = "card_reward";
             var cards = GetCardRewardOptions(screen);
-            raw["cards"] = cards.Select((h, i) => PublicCard(h.CardModel!, i)).ToArray();
+            raw["cards"] = cards.Select((h, i) => {
+                text?.Read("c", i, h.CardModel!, h, reward: cards.Count <= 5);
+                return PublicCard(h.CardModel!, i);
+            }).ToArray();
             raw["can_skip"] = CanSkipRewardCards(screen);
             for (var i = 0; i < cards.Count; i++)
             {
@@ -446,6 +453,7 @@ internal static partial class GameStateService
             var entries = GetMerchantCardEntries(screen);
             raw["cards"] = entries.Select((entry, index) => {
                 var card = entry.CreationResult?.Card;
+                if (entry.IsStocked && card != null) text?.Read("c", index, card);
                 var row = card != null ? PublicCard(card, index)
                     : new Dictionary<string, object?> { ["id"] = string.Empty, ["index"] = index };
                 row["card_cost"] = row.GetValueOrDefault("cost");
@@ -522,10 +530,27 @@ internal static partial class GameStateService
             // potions on an actionable reward screen, never on a modal or while waiting.
             if (rewards != null && frame.options.Count > 0 && !CombatManager.Instance.IsInProgress)
                 foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
-                    if (potion != null && CanUsePotionAtIndex(screen, combat, run, i)
+                    if (potion != null && potion.TargetType != TargetType.TargetedNoCreature
+                        && CanUsePotionAtIndex(screen, combat, run, i)
                         && !PotionRequiresTarget(combat, potion))
                         frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
             raw["decision"] = "navigation";
+        }
+        // The merchant is a UI target. Native Foul Potion use takes a null creature.
+        // Append after navigation to preserve the indices of existing choices.
+        if (!CombatManager.Instance.IsInProgress && frame.options.Count > 0 &&
+            screen is NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant &&
+            !RunManager.Instance.IsPotionUseLocked && run.CurrentRoom is { } merchantRoom)
+        {
+            foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
+            {
+                if (potion is not FoulPotion || potion.TargetType != TargetType.TargetedNoCreature ||
+                    !CanUsePotionAtIndex(screen, combat, run, i)) continue;
+                var (button, context) = FoulPotion.GetFoulPotionMerchantTarget(merchantRoom);
+                if (button == null || !button.IsVisibleInTree() || !ReferenceEquals(context, screen)) continue;
+                frame.Identities.Add(button);
+                frame.Add("throw_at_merchant", "use_potion", new { potion_index = i }, option: i);
+            }
         }
         if (frame.options.Count > 0) frame.reason = "decision_available";
         else if (frame.reason == "waiting_for_game") frame.reason = "waiting_or_unsupported_screen";

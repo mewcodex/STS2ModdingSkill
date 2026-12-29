@@ -8,6 +8,8 @@ def public_view(obs, hide_intents=False):
     """Prepare enemy intents for display without changing the signed observation."""
     frame = obs["frame"]
     raw = frame.get("raw") or {}
+    if hide_intents and "card_text" in obs:
+        obs = {k: v for k, v in obs.items() if k != "card_text"}
     if not raw.get("enemies"):
         return obs
 
@@ -28,6 +30,11 @@ def public_view(obs, hide_intents=False):
         if "intents" in public and (hide_all or obscured(enemy)):
             public["intents"] = [{"type": "未知", "damage": None, "hits": None}]
         enemies.append(public)
+    if obs.get("card_text") and any(
+        not e.get("intents") or any(a.get("type") in (None, "未知", "Unknown") for a in e["intents"])
+        for e in enemies
+    ):
+        obs = {k: v for k, v in obs.items() if k != "card_text"}
     return {**obs, "frame": {**frame, "raw": {**raw, "enemies": enemies}}}
 
 
@@ -61,6 +68,9 @@ def resolve(obs, stamp, token):
             raise ValueError("Card is missing. Inspect again.")
         card = cards[int(index)]
         if not name or name not in (card.get("name"), card.get("id")):
+            if (name and card.get("upgraded") is True and card.get("name") == name + "+"
+                    and card.get("id") and obs["frame"]["screen"] == "CARD_SELECTION"):
+                raise ValueError(f"未选。当前为 {name}+，核对后用 card:{index}:{card['id']}")
             raise ValueError("Card identity changed. Inspect again.")
         matches = [op for op in options if op["command"]["action"] == "select_cards"
                    and str((op["command"].get("args") or {}).get("indices")) == index]

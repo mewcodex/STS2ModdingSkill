@@ -2,6 +2,7 @@
 import json
 import hashlib
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -56,9 +57,24 @@ def _remember_ready(obs):
     temp.replace(cache)
 
 
-def get(ready=False):
+reward_text = False
+
+
+def get_for_read(command):
+    queries = command[5:].split("|") if command.startswith("look ") else [command]
+    slots = []
+    for query in queries[:8]:
+        words = query.split()
+        if words and words[0] in ("card", "detail"):
+            slots.extend(t for t in words[1:] if re.fullmatch(r"[hcd][0-9]{1,6}", t))
+    return get(ready=True, text_slots=slots)
+
+
+def get(ready=False, *, text_slots=()):
+    slots = list(dict.fromkeys((["reward"] if reward_text else []) + list(text_slots)))[:64]
+    path = "/observation" + ("?card_text=" + ",".join(slots) if slots else "")
     for _ in range(70 if ready else 1):
-        obs = request("/observation")
+        obs = request(path)
         if not ready or obs["control"]["ready"] or obs["frame"]["screen"] == "GAME_OVER":
             _remember_ready(obs)
             return obs

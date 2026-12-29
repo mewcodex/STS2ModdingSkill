@@ -59,9 +59,10 @@ internal sealed class ModelBridgeServer : IDisposable
         }
     }
 
-    private object Capture()
+    private object Capture(string? textSlots = null)
     {
-        var frame = GameStateService.BuildBridgeFrame();
+        var display = string.IsNullOrEmpty(textSlots) ? null : new BridgeCardText(textSlots);
+        var frame = GameStateService.BuildBridgeFrame(display);
         _lastFrame = frame;
         // Include public object identities in the *internal* guard hash, not the actor payload.
         var encoded = JsonSerializer.Serialize(frame, Json) + string.Join(",", frame.Identities.Select(RuntimeHelpers.GetHashCode));
@@ -76,6 +77,7 @@ internal sealed class ModelBridgeServer : IDisposable
                 can_execute = _guard.Ready && _guard.Armed(Environment.TickCount64) && timing.remaining_wait_ms == 0,
             },
             operation_timing = timing,
+            card_text = display?.Entries,
             frame,
         };
     }
@@ -93,7 +95,10 @@ internal sealed class ModelBridgeServer : IDisposable
             if (context.Request.HttpMethod == "GET" && path == "/health")
                 response = new { protocol = Protocol, mode = "public_observation_native_actions", source = "AGPL-3.0; source accompanies package" };
             else if (context.Request.HttpMethod == "GET" && path == "/observation")
-                response = await GameThread.InvokeAsync(Capture).WaitAsync(TimeSpan.FromSeconds(5));
+            {
+                var textSlots = context.Request.QueryString["card_text"];
+                response = await GameThread.InvokeAsync(() => Capture(textSlots)).WaitAsync(TimeSpan.FromSeconds(5));
+            }
             else if (context.Request.HttpMethod == "GET" && path == "/configuration")
                 response = await GameThread.InvokeAsync(Configuration).WaitAsync(TimeSpan.FromSeconds(5));
             else if (context.Request.HttpMethod == "POST" && path is "/arm" or "/disarm" or "/action" or "/configuration")

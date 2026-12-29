@@ -186,6 +186,8 @@ def menu(frame, drinks=None, purchases=None):
             if action == "discard_potion":
                 potions = (raw.get("player") or {}).get("potions") or []
                 desc += next((g.label(p) for p in potions if p.get("index") == args["potion_index"]), "")
+        elif action == "throw_at_merchant":
+            desc = f"向商人投掷药槽{args['potion_index']}"
         elif action == "choose_target":
             desc = g.target_label(raw, args.get("target_index"))
         elif action == "cancel_target":
@@ -298,7 +300,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
     else:
         if line := g.fool_line(raw):
             print(line)
-        if dense and (reward := reward_choices(frame)):
+        if (dense or (reward_text and len(raw.get("cards") or []) <= 5)) and (reward := reward_choices(frame)):
             cards = raw["cards"]
             if reward_text and len(cards) <= 5:
                 for i in range(len(cards)):
@@ -455,6 +457,20 @@ def concise_details(data, *, text="", token=""):
     return " ".join(parts)
 
 
+def native_text(view, token, card):
+    entries = view.get("card_text")
+    if token[0] not in "hcd" or not isinstance(entries, dict):
+        return ""
+    row = entries.get(token[0] + str(int(token[1:])))
+    if (not isinstance(row, dict) or not card.get("id") or row.get("id") != card["id"]
+            or not isinstance(row.get("text"), str) or row.get("source") not in ("label", "pile")):
+        return ""
+    text = g.plain_text(row["text"])
+    if not text or re.fullmatch(r"\S+\.description", text, re.I):
+        return ""
+    return ("界面 " if row["source"] == "label" else "牌面 ") + text
+
+
 def inspect(view, query):
     """Whitelisted public fields only. No generic raw dump or arbitrary code."""
     frame = view["frame"]
@@ -484,11 +500,22 @@ def inspect(view, query):
                     for e in r.get("enemies") or [])):
                 keys += ("preview_stats", "preview_by_target", "preview_unavailable")
             data = {k: c[k] for k in keys if c.get(k) is not None}
-            label = item(c) if token[0] not in "pr" else g.label(c)
-            text = g.card_text(c)
+            native = native_text(view, token, c)
+            text = native or g.card_text(c)
             full = op == "detail" or not c.get("name") or not (text or data.get("runtime_specs"))
-            if not full:
+            label = item(c, dense=not full) if token[0] not in "pr" else g.label(c)
+            if native and full:
+                data["template"] = c.get("description")
+            elif native:
+                # The game may append keywords or enchantment text after the base description.
+                simple, rest = fill_numbers(g.card_text(c), data)
+                shown = native.partition(" ")[2]
+                if simple == shown or shown.startswith(simple + " "):
+                    data = rest
+            elif not full:
                 text, data = fill_numbers(text, data)
+            if not full and isinstance(c.get("enchantment"), str) and c["enchantment"].startswith("ENCHANTMENT."):
+                data.pop("enchantment", None)  # Already included with its amount in the label.
             print(token, label, text, compact(data) if full else
                   concise_details(data, text=text, token=token))
     elif op == "resources":

@@ -6,8 +6,25 @@ def label(item):
     return item.get("name") or item.get("id", "").split(".")[-1]
 
 
+def _icon(match):
+    path = match[1].strip().replace("\\", "/")
+    name = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if (name.endswith("_energy_icon") or name in ("text_energy", "energy_text")
+            or name == "text_icon" and "/energy/" in path):
+        return "⚡"
+    if name in ("star_icon", "star"):
+        return "★"
+    return "[图:" + name + "]"
+
+
+def plain_text(text):
+    text = re.sub(r"\[img(?:[ =][^\]]*)?\]([^\[]+)\[/img\]", _icon, text)
+    tags = r"\[/?(?:center|color|font_size|font|b|i|u|s|outline_size|outline_color|wave|shake|url|gold|red|blue|green|purple|orange|yellow|gray|grey|white|pink|aqua|cyan)(?:[ =][^\]]*)?\]"
+    return re.sub(tags, "", text).replace("\n", " ").strip()
+
+
 def card_text(card):
-    return re.sub(r"\[/?[a-z]+\]|:diff\(\)", "", card.get("description") or "").replace("\n", " ")
+    return plain_text(card.get("description") or "").replace(":diff()", "")
 
 
 def power_value(p):

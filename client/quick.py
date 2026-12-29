@@ -20,6 +20,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
 战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
 查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
+文 界面=可见标签，牌面=游戏格式化。目标预览另列，detail 可核对模板和原始字段。
 收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。
 读 --reward-text 普通卡奖直接列牌文，最多五张。复杂选择仍看菜单并用 card c0 c1 查。"""
 BASIC = re.compile(r"CARD\.(STRIKE|DEFEND)_(IRONCLAD|SILENT|DEFECT|REGENT|NECROBINDER|FOOL)")
@@ -114,7 +115,11 @@ class Console:
         if command == "help":
             print(HELP)
             return
-        obs = self.api.get(ready=True)
+        read = getattr(self.api, "get_for_read", None)
+        if not self.hide and callable(read) and command.startswith(("look ", "card ", "detail ")):
+            obs = read(command)
+        else:
+            obs = self.api.get(ready=True)
         view = step.public_view(obs, self.hide)
         stamp = step.key(obs)
         prior = self.previous
@@ -210,6 +215,7 @@ def main():
         print(HELP)
         return
     import play
+    play.reward_text = args.reward_text and not args.hide_intents
     if args.loop:
         print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
         print("两步已选定用 chain 1 3（同屏菜单号）或 chain gold card。抽牌放最后。中断按新菜单重选，勿重发。")

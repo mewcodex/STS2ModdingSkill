@@ -10,6 +10,62 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_merchant_throw_must_be_explicit(self):
+        f = dict(screen="SHOP", raw=dict(decision="navigation"),
+                 options=[option("ui_proceed"), option("throw_at_merchant", potion_index=1)])
+        self.assertIn("1=向商人投掷药槽1", brief.menu(f)[2])
+        with self.assertRaises(ValueError):
+            brief.chains.navigation(f, "next")
+
+    def test_native_text_is_supplemental(self):
+        obs = state()
+        card = obs["frame"]["raw"]["hand"][0]
+        card.update(description="获得{Block:diff()}格挡。", preview_stats={"block": 7})
+        stamp = step.key(obs)
+        icon = "[img]res://images/packed/sprite_fonts/purple_energy_icon.png[/img]"
+        entry = dict(id=card["id"], source="label",
+                     text="[center]获得[color=#ab7342]7[/color]点格挡。[gold]额外[/gold]" + icon * 2 + "[/center]")
+        obs["card_text"] = {"h0": entry}
+        view = step.public_view(obs)
+        shown = capture(brief.inspect, view, "card h0")
+        self.assertIn("界面 获得7点格挡。额外⚡⚡", shown)
+        self.assertNotIn("res://", shown)
+        self.assertIn("预览", shown)
+        self.assertIn("{Block:diff()}", capture(brief.inspect, view, "detail h0"))
+        self.assertNotIn("界面", capture(brief.inspect, view, "card h1"))
+        self.assertEqual(stamp, step.key(obs))
+        for asset in ("ui/energy/text_icon.png", "energy_text.svg", "text_energy.png"):
+            entry.update(text="[img]res://test/" + asset + "[/img]")
+            self.assertIn("界面 ⚡", capture(brief.inspect, view, "card h0"))
+        entry.update(source="pile", text="选[img=14]res://custom/rune.png[/img]或[按住]。")
+        self.assertIn("牌面 选[图:rune]或[按住]。", capture(brief.inspect, view, "card h0"))
+        for invalid in (dict(id="OTHER"), dict(source="invalid"), dict(text=None),
+                        dict(text="[center][/center]"), dict(text="CARD.FOO.description")):
+            view["card_text"] = {"h0": dict(entry, **invalid)}
+            self.assertIn("获得5格挡", capture(brief.inspect, view, "card h0"))
+
+    def test_hidden_intent_drops_supplement(self):
+        obs = state()
+        obs["card_text"] = {"h0": {"source":"label", "text":"private"}}
+        self.assertNotIn("card_text", step.public_view(obs, True))
+        for changes in (dict(intent_hidden=True), dict(intents=[]), dict(intents=[dict(type="Unknown")])):
+            redacted = copy.deepcopy(obs)
+            redacted["frame"]["raw"]["enemies"][0].update(changes)
+            self.assertNotIn("card_text", step.public_view(redacted))
+            self.assertIn("card_text", redacted)
+
+    def test_query_uses_one_observation(self):
+        api = Fake()
+        api.get_for_read = Mock(return_value=api.current)
+        api.get = Mock(wraps=api.get)
+        command = "look card h0 | detail h2"
+        capture(quick.Console(api).handle, command)
+        api.get_for_read.assert_called_once_with(command)
+        api.get.assert_not_called()
+        capture(quick.Console(api, hide=True).handle, command)
+        self.assertEqual(api.get_for_read.call_count, 1)
+        api.get.assert_called_once_with(ready=True)
+
     def test_slots(self):
         self.assertEqual(brief.slots([], 2), "[-]")
         self.assertEqual(brief.slots(["2"], 2), "=")
@@ -121,9 +177,18 @@ class CompactTest(unittest.TestCase):
         self.assertNotIn("说明0",read(False))
         for s in ("0=c0 同名@1 说明0", "1=c1 同名@1 说明1", "2=跳过"):
             self.assertIn(s,read(True))
+        frame["raw"]["cards"][0].update(id="CARD.EXAMPLE", description="造成{Damage}点伤害。",
+                                        stats={"damage": 6}, enchantment="ENCHANTMENT.GLAM", enchantment_amount=1)
+        row = dict(id="CARD.EXAMPLE", text="[center]造成6点伤害。\n[gold]重放[/gold]1。[/center]", source="label")
+        obs = dict(frame=frame,control=dict(ready=True),card_text=dict(c0=row))
+        for dense in (True, False):
+            display = capture(lambda:brief.overview(obs, dense=dense, reward_text=True))
+            self.assertIn("0=c0 同名@1附GLAM1 界面 造成6点伤害。 重放1。", display)
+            self.assertNotIn("数值", display)
+            self.assertIn("1=c1 同名@1 说明1", display)
         frame["options"][:2] = reversed(frame["options"][:2])
         self.assertIsNone(brief.reward_choices(frame))
-        self.assertNotIn("说明0",read(True))
+        self.assertNotIn("说明1",read(True))
         frame["options"][:2] = reversed(frame["options"][:2])
         frame["raw"]["alternatives"].append(dict(label="替代"))
         self.assertIsNone(brief.reward_choices(frame))

@@ -142,6 +142,18 @@ def restored_cost(card, deck, landed):
     return prices == {landed["cost"]}
 
 
+def played_upgrade(card, landed, player):
+    """Razor Tooth upgrades the played Attack/Skill after its effects resolve."""
+    if (card.get("type") not in ("Attack", "Skill") or card.get("upgraded") is not False
+            or landed.get("upgraded") is not True or not card.get("id") or not card.get("name")
+            or landed.get("id") != card["id"] or landed.get("name") != card["name"] + "+"
+            or not any(r.get("id") == "RELIC.RAZOR_TOOTH" for r in player.get("relics") or [])):
+        return False
+    old, new = card.get("stats"), landed.get("stats")
+    return (isinstance(old, dict) and isinstance(new, dict) and old.keys() == new.keys()
+            and all(type(old[k]) is int and type(new[k]) is int and 0 <= old[k] <= new[k] for k in old))
+
+
 def pile_note(expected, actual):
     """Describe a public mismatch without loosening the equality check."""
     if not isinstance(expected, list) or not isinstance(actual, list) or len(expected) != len(actual):
@@ -368,6 +380,8 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
             card["cost"] = guard["out"]
         elif restored_cost(card, r["player"].get("deck") or [], dest[-1]):
             card["cost"] = dest[-1]["cost"]
+        if played_upgrade(card, dest[-1], r["player"]):
+            card.update(upgraded=True, name=dest[-1]["name"], stats=dest[-1]["stats"])
     card.update(index=len(r[pile]), can_play=False)
     r[pile].append(card)
     return _same(r, actual, reasons)
