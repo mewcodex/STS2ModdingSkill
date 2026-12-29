@@ -70,6 +70,12 @@ def capture(fn, *args):
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_unlimited_picker(self):
+        for lo, hi, label in [(0, 999999999, "任意张"), (1, 999999999, "至少1张"), (0, 3, "要求0~3")]:
+            raw = dict(min_select=lo, max_select=hi, cards=[])
+            self.assertIn(label, capture(brief.candidates, raw, []))
+            self.assertEqual(raw["max_select"], hi)
+
     def test_picker_labels_follow_current_candidates(self):
         view = state()
         frame = view["frame"]

@@ -81,6 +81,27 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_suffix_bound_on_first_frame_only(self):
+        a,b,c = combat()
+        first = a["frame"]["raw"]["player"]
+        after = b["frame"]["raw"]["player"]
+        old = dict(id="POWER.TEST_HARD_SHELL_POWER", amount=2)
+        first["powers"] = [old]
+        after["powers"] = [dict(old, amount=4)]
+        cmd = "chain 1 3?p.*shell=4"
+        api = Recorded(a,b,c)
+        self.assertEqual(run(api, cmd), "completed")
+        after["powers"] = [dict(id="POWER.OTHER_SHELL_POWER", amount=4)]
+        api = Recorded(a,b,c)
+        run(api, cmd)
+        self.assertEqual(len(api.calls), 1)
+        for icons in ([], [old, *after["powers"]]):
+            first["powers"] = icons
+            api = Recorded(a,b,c)
+            with self.assertRaisesRegex(ValueError, "首帧未唯一匹配"):
+                run(api, cmd)
+            self.assertFalse(api.calls)
+
     def test_new_buffs_are_simultaneous_but_existing_order_is_checked(self):
         a,b,c = combat()
         old = [dict(id="POWER.THORNS_POWER", amount=1), dict(id="POWER.DEXTERITY_POWER", amount=2)]

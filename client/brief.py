@@ -254,8 +254,12 @@ def combat(view, plays, dense=False, previous=None):
 
 def candidates(raw, picks, dense=False):
     ctx = raw.get("selection_context") or {}
+    lo, hi = raw.get("min_select", "?"), raw.get("max_select", "?")
+    count = f"要求{lo}~{hi}"
+    if hi == 999999999 and type(lo) is int and 0 <= lo < hi:
+        count = "任意张" if lo == 0 else f"至少{lo}张"
     print(ctx.get("purpose") or raw.get("decision"), ctx.get("source_zone", ""),
-          f"已选{raw.get('selected_count',0)} 要求{raw.get('min_select','?')}~{raw.get('max_select','?')}",
+          f"已选{raw.get('selected_count',0)} {count}",
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])
     # One entry per instance, including disabled, selected and off-screen cards.

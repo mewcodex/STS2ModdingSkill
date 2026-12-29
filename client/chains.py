@@ -81,13 +81,32 @@ def parse(token):
                 require("orb" not in guard, "只能核对一个新增球")
                 guard["orb"] = (orb[1], int(orb[2]), int(orb[3]))
                 continue
-            m = re.fullmatch(r"(e|b|hp|stars|out|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+|-[1-9]\d*|off)", part)
+            m = re.fullmatch(r"(e|b|hp|stars|out|t\d+|s\d+|(?:p|t\d+)\.\*?[\w-]+)=(\d+|-[1-9]\d*|off)", part)
             require(
                 m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
                 "条件用 e,b,hp,stars,out,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
             )
             guard[m[1]] = None if m[2] == "off" else int(m[2])
     return name, guard
+
+
+def expand_power_suffixes(raw, guard):
+    """Bind an explicit abbreviation to a single public ID on the initial frame."""
+    for key in list(guard):
+        if ".*" not in key:
+            continue
+        owner, suffix = key.split(".*")
+        index = None if owner == "p" else int(owner[1:])
+        require(index is None or index < len(raw["enemies"]), "状态目标不在场")
+        unit = raw["player"] if index is None else raw["enemies"][index]
+        names = [p["id"].removeprefix("POWER.") for p in unit.get("powers") or []]
+        found = [n for n in names if re.search(r"(?:^|[_-])" + re.escape(suffix) + "$",
+                                              n.removesuffix("_POWER"), re.I)]
+        require(len(found) == 1, f"{key} 首帧未唯一匹配，请写全名")
+        full = owner + "." + found[0]
+        require(re.fullmatch(r"[\w-]+", found[0]) and full not in guard
+                and len(power_matches(raw, full)) == 1, "状态条件重复或不明确")
+        guard[full] = guard.pop(key)
 
 
 def power_matches(raw, key):
@@ -485,9 +504,11 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
 
 def combat_plan(obs, stamp, tokens):
     raw = obs["frame"]["raw"]
-    require(visible(step.public_view(obs)["frame"]["raw"]), "意图不明，单步操作")
+    public = step.public_view(obs)["frame"]["raw"]
+    require(visible(public), "意图不明，单步操作")
     result, used = [], []
     for j, (name, guard) in enumerate(tokens):
+        expand_power_suffixes(public, guard)
         require(j or "out" not in guard, "out 只能检查上一步离手的牌")
         if "orb" in guard:
             require(j and isinstance(raw.get("orbs"), list) and type(raw.get("orb_capacity")) is int
