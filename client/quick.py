@@ -1,16 +1,18 @@
 """Manual single-player console, bound to the last displayed observation."""
 import argparse
-import copy
 import re
 
 import brief
+import chains
 import recap
 import step
 
 HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles
 查 card h0 c1 d2 p0 r0 a0 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
-出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，end 必须单发
-连 seq 菜单号 菜单号 ... 只用当前帧普通打防，不附加结束。quit 只退控制台。"""
+出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
+连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/t0/s0（费用/盾/血/敌0血/敌0盾）
+奖 chain gold potion relic card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
+查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。"""
 BASIC = re.compile(r"CARD\.(STRIKE|DEFEND)_(IRONCLAD|SILENT|DEFECT|REGENT|NECROBINDER|FOOL)")
 
 
@@ -46,34 +48,12 @@ def plan(obs, stamp, tokens):
 
 
 def expected(before, after, args):
-    """Continue only for exact, observable, nonlethal vanilla outcomes."""
-    old, new = before["control"], after["control"]
-    if (not new["ready"] or old["session"] != new["session"] or old["revision"] == new["revision"]
-            or after["frame"]["screen"] != "COMBAT" or after["frame"].get("reason")):
-        return False
-    raw = copy.deepcopy(before["frame"]["raw"])
-    actual = after["frame"]["raw"]
-    card = raw["hand"].pop(args["card_index"])
-    raw["context"]["energy"] -= 1
-    if "target_index" in args:
-        e = raw["enemies"][args["target_index"]]
-        hit = card["stats"]["damage"]
-        e["hp"] -= max(0, hit - e["block"])
-        e["block"] = max(0, e["block"] - hit)
-        if e["hp"] <= 0:
-            return False
-    else:
-        raw["player"]["block"] += card["stats"]["block"]
-    for i, c in enumerate(raw["hand"]):
-        c["index"] = i
-    for key in ("preview_stats", "preview_by_target"):
-        card.pop(key, None)
-    card.update(index=len(raw["discard_pile"]), can_play=False)
-    raw["discard_pile"].append(card)
-    return raw == actual
+    return chains.changed_as_planned(before, after, args, basic=True)
 
 
 def submit(api, obs, stamp, command, hide=False):
+    if command.startswith("chain "):
+        return chains.run(api, obs, stamp, command, hide)
     if not command.startswith("seq "):
         option = step.resolve(obs, stamp, command)
         status = api.apply(obs, option)
@@ -85,9 +65,7 @@ def submit(api, obs, stamp, command, hide=False):
     status = None
     for args in actions:
         view = step.public_view(obs)
-        if any(not e.get("intents") or any(a.get("type") in (None, "未知", "Unknown")
-                                             for a in e["intents"])
-               for e in view["frame"]["raw"]["enemies"]):
+        if not chains.normal(obs) or not chains.visible(view["frame"]["raw"]):
             break
         original = args["card_index"]
         shifted = original - sum(i < original for i in removed)
@@ -124,14 +102,22 @@ class Console:
         view = step.public_view(obs, self.hide)
         stamp = step.key(obs)
         action = (command.isdecimal() or command == "end" or
-                  command.startswith(("seq ", "card:")))
+                  command.startswith(("seq ", "chain ", "card:")))
         if action:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None
             if seen is None or seen != stamp or not obs["control"]["ready"]:
                 print("观察已变或缺少 stamp，未提交")
             else:
-                obs, status = submit(self.api, obs, seen, command, self.hide)
+                try:
+                    obs, status = submit(self.api, obs, seen, command, self.hide)
+                except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
+                    if not command.startswith(("chain ", "seq ")) or explicit is not None:
+                        raise
+                    print(type(exc).__name__, str(exc)[:160])
+                    # Never retry, even if the last action timed out after submission.
+                    obs = self.api.get(ready=True)
+                    status = "已重新观察"
                 if status != "completed":
                     print(status, "核对当前画面，勿重发")
                 view = step.public_view(obs, self.hide)
@@ -145,7 +131,14 @@ class Console:
         elif command == "resume":
             recap.resume(view)
         elif command != "brief":
-            brief.inspect(view, command)
+            if command.startswith("look "):
+                queries = [q.strip() for q in command[5:].split("|")]
+                if not all(queries) or len(queries) > 8:
+                    raise ValueError("look 用 | 分隔 1~8 个查询")
+                for query in queries:
+                    brief.inspect(view, query)
+            else:
+                brief.inspect(view, command)
             if self.stamp is None or self.stamp == stamp:
                 return
             print("状态变化")
@@ -156,7 +149,7 @@ class Console:
         room = (view["control"]["session"], frame["screen"], ctx.get("act"), ctx.get("floor"),
                 p.get("max_hp"), p.get("gold"), boss)
         short = (room == self.room and frame["screen"] == "COMBAT" and action
-                 and command != "end" and view["control"]["ready"])
+                 and not command.split()[-1].startswith("end") and view["control"]["ready"])
         brief.overview(view, not short or "?" in boss, short)
         self.room = room
         self.stamp = stamp if obs["control"]["ready"] else None

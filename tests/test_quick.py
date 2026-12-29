@@ -27,7 +27,7 @@ def state():
                enemies=[dict(name="敌", hp=25, block=0, intents=[dict(type="Attack", damage=18, hits=3)])],
                hand=[dict(card, index=i) for i in range(3)])
     return dict(control=dict(session="test", revision=1, ready=True),
-                frame=dict(screen="COMBAT", raw=raw, options=[option("end_turn")] +
+                frame=dict(screen="COMBAT", reason="decision_available", raw=raw, options=[option("end_turn")] +
                            [option("play_card", card_index=i) for i in range(3)]))
 
 

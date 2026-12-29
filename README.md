@@ -111,7 +111,7 @@ Set-Location client
 python -X utf8 -B quick.py --loop
 ~~~
 
-看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。按显示的菜单号选择，结束回合单独输入 `end`。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
+看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。复制完整 client（含 `chains.py`）。已决定的动作可用[条件连发](sts2-play/references/commands.md#条件连发)，如 `chain 4 7` 或 `chain gold card`。客户端每步重新观察、校验并单独记录。结束回合须显式输入 `end`。中途停止先核对现场，勿重发整链。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
 
 单人桥接 0.2.9 支持读取 TheTide 的公开命令堆。战斗中 `step.py` 显示每份命令的效果，选牌时以当前弹窗里的说明和下标为准。命令堆顺序与候选顺序可能不同。
 

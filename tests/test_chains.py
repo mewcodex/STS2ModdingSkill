@@ -1,0 +1,295 @@
+"""Offline single-player chain regression tests, using the live bridge's reason field."""
+
+import copy
+import io
+import unittest
+from contextlib import redirect_stdout
+
+from test_quick import quick, step, state, option, Fake
+
+
+def menus(o, *options):
+    o["frame"]["options"] = list(options)
+    return o
+
+
+def screen(name, decision, options, **raw):
+    return dict(
+        control=dict(session="a", revision=1, ready=True),
+        frame=dict(
+            screen=name,
+            reason="decision_available",
+            options=options,
+            raw=dict(context=dict(act=1, floor=3), decision=decision, **raw),
+        ),
+    )
+
+
+class Recorded:
+    def __init__(self, *frames, status="completed"):
+        self.frames = [copy.deepcopy(f) for f in frames]
+        self.calls = []
+        self.status = status
+        for i, f in enumerate(self.frames):
+            f["control"]["revision"] = i + 1
+
+    def get(self, ready=True):
+        return copy.deepcopy(self.frames[len(self.calls)])
+
+    def apply(self, obs, opt):
+        assert obs == self.get() and opt in obs["frame"]["options"]
+        self.calls.append(opt["command"])
+        return self.status
+
+
+def run(api, command, hide=False):
+    initial = api.get()
+    return quick.submit(api, initial, step.key(initial), command, hide)[1]
+
+
+def combat():
+    start = state()
+    r = start["frame"]["raw"]
+    r["context"]["energy"] = 2
+    r["hand"][0].update(
+        id="CARD.MOD-SWING",
+        name="挥砍",
+        rarity="Common",
+        stats={"damage": 5, "hitcount": 2},
+        upgraded=True,
+        preview_stats={"damage": 5},
+    )
+    r["hand"][1].update(cost=2, preview_stats={"block": 5})
+    start["frame"]["options"][1] = option("play_card", card_index=0, target_index=0)
+    after = copy.deepcopy(start)
+    r = after["frame"]["raw"]
+    r["context"]["energy"] = 1
+    r["enemies"][0]["hp"] = 15
+    c = r["hand"].pop(0)
+    c.pop("preview_stats")
+    r["discard_pile"].append(dict(c, can_play=False))
+    r["hand"][0].update(index=0, can_play=False)
+    r["hand"][1].update(index=1)
+    menus(after, option("play_card", card_index=1), option("end_turn"))
+    last = copy.deepcopy(after)
+    r = last["frame"]["raw"]
+    r["context"]["energy"] = 0
+    r["player"]["block"] += 5
+    r["discard_pile"].append(dict(r["hand"].pop(), can_play=False))
+    menus(last, option("end_turn"))
+    return start, after, last
+
+
+class Combat(unittest.TestCase):
+    def test_basic_normal_reason(self):
+        api = Fake()
+        self.assertEqual(run(api, "seq 1 3 2"), "completed")
+        self.assertEqual(api.calls, [0, 1, 0])
+        api = Fake(lambda o: o["frame"].update(reason="waiting_for_action_queue"))
+        run(api, "seq 1 2")
+        self.assertEqual(api.calls, [0])
+
+    def test_mod_card_target_shift_and_explicit_end(self):
+        a, b, c = combat()
+        api = Recorded(a, b, c, a)
+        self.assertEqual(run(api, "chain 1 3?e=1,hp=40,t0=15,s0=0 end?b=5"), "completed")
+        self.assertEqual(
+            api.calls,
+            [
+                option("play_card", card_index=0, target_index=0)["command"],
+                option("play_card", card_index=1)["command"],
+                option("end_turn")["command"],
+            ],
+        )
+        api = Recorded(a, b, c)
+        self.assertEqual(run(api, "chain 1 3"), "completed")
+        self.assertEqual(len(api.calls), 2)
+
+    def test_guarded_power(self):
+        a, b, c = combat()
+        b["frame"]["raw"]["enemies"][0]["powers"] = [
+            dict(id="POWER.VULNERABLE_POWER", amount=2, visible_amount=2)
+        ]
+        b["frame"]["raw"]["hand"][0]["preview_stats"] = {"damage": 6}
+        for token, n in [("3", 1), ("3?t0.Vulnerable=2", 2), ("3?t0.Vulnerable=1", 1)]:
+            api = Recorded(a, b, c)
+            run(api, "chain 1 " + token)
+            self.assertEqual(len(api.calls), n)
+
+    def test_no_blind_continuation(self):
+        for change in [
+            lambda f: f.update(reason="not_supported"),
+            lambda f: f.update(screen="CARD_SELECTION"),
+            lambda f: f["raw"]["context"].update(round=2),
+            lambda f: f["raw"]["hand"][1].update(id="CARD.OTHER"),
+            lambda f: f["raw"]["hand"][1].update(cost=0),
+            lambda f: f["raw"]["enemies"][0].update(hp=0),
+            lambda f: f["raw"]["enemies"][0].update(intent_hidden=True),
+            lambda f: f["raw"]["enemies"][0].update(id="replacement"),
+            lambda f: f["raw"].update(draw_pile_count=1),
+            lambda f: f["options"].clear(),
+            lambda f: f["raw"]["player"].update(hp=39),
+        ]:
+            a, b, c = combat()
+            change(b["frame"])
+            api = Recorded(a, b, c)
+            self.assertIn("1/2", run(api, "chain 1 3"))
+            self.assertEqual(len(api.calls), 1)
+        for key, value in [("session", "other"), ("revision", 1), ("ready", False)]:
+            api = Recorded(*combat())
+            api.frames[1]["control"][key] = value
+            self.assertIn("1/2", run(api, "chain 1 3"))
+        self.assertIn("pending", run(Recorded(*combat(), status="pending"), "chain 1 3"))
+        self.assertIn("1/2", run(Recorded(*combat()), "chain 1 3?e=2"))
+
+    def test_end_safety(self):
+        for risk in ("lethal", "play", "panel", "energy"):
+            a, b, c = combat()
+            if risk == "play":
+                c["frame"]["options"].append(option("play_card", card_index=0))
+            for f in (a, b, c):
+                r = f["frame"]["raw"]
+                if risk == "panel":
+                    r["combat_panels"] = [{"id": "test"}]
+                if risk == "lethal":
+                    r["player"]["hp"] = 13
+                if risk == "energy":
+                    r["context"]["energy"] += 1
+            if risk == "energy":
+                b["frame"]["raw"]["hand"][0]["can_play"] = True
+            api = Recorded(a, b, c, a)
+            self.assertIn("2/3", run(api, "chain 1 3 end"))
+            self.assertEqual(len(api.calls), 2)
+
+    def test_preflight(self):
+        for text in ("1 1", "1 0", "1 end 3", "1 3?no=1", "1 3?e=0,e=1", "1 9", "1?hp=22 3", "1"):
+            api = Recorded(*combat())
+            with self.assertRaises(ValueError):
+                run(api, "chain " + text)
+            self.assertFalse(api.calls)
+        with self.assertRaises(ValueError):
+            run(Recorded(*combat()), "chain 1 3", True)
+
+    def test_no_retry_after_timeout(self):
+        class Uncertain(Recorded):
+            def apply(self, obs, opt):
+                super().apply(obs, opt)
+                raise TimeoutError("simulated")
+
+        api = Uncertain(*combat())
+        cli = quick.Console(api)
+        with redirect_stdout(io.StringIO()) as printed:
+            cli.handle("brief")
+            cli.handle("chain 1 3")
+        self.assertIn("勿重发", printed.getvalue())
+        self.assertEqual(len(api.calls), 1)
+
+    def test_stale_chain(self):
+        api = Recorded(*combat())
+        cli = quick.Console(api)
+        with redirect_stdout(io.StringIO()) as printed:
+            cli.handle("brief")
+            api.frames[0]["control"]["revision"] += 1
+            cli.handle("chain 1 3")
+        self.assertFalse(api.calls)
+        self.assertIn("未提交", printed.getvalue())
+
+    def test_console(self):
+        api = Recorded(*combat())
+        cli = quick.Console(api)
+        with redirect_stdout(io.StringIO()) as printed:
+            cli.handle("brief")
+            cli.handle("look card h0 | piles")
+            self.assertFalse(api.calls)
+            cli.handle("chain 1 3")
+        self.assertIn("挥砍", printed.getvalue())
+        self.assertEqual(len(api.calls), 2)
+        self.assertEqual(cli.stamp, step.key(api.get()))
+
+
+def reward(*names):
+    return screen(
+        "REWARD",
+        "navigation",
+        [option("ui_claim_reward", reward_index=i) for i in range(len(names))]
+        + [option("ui_proceed_rewards")],
+        rewards=[dict(index=i, reward_type=n, description=n, claimable=True) for i, n in enumerate(names)],
+    )
+
+
+def selection():
+    return screen(
+        "CARD_SELECTION",
+        "card_select",
+        [option("select_cards", indices=str(i)) for i in range(3)],
+        selection_context={"purpose": "combat_choice"},
+        max_select=3,
+        selected_count=0,
+        cards=[dict(index=i, id="CARD." + v) for i, v in enumerate("ABA")],
+    )
+
+
+class Navigation(unittest.TestCase):
+    def test_reindex_reward(self):
+        api = Recorded(
+            reward("Gold", "Potion", "Card"), reward("Potion", "Card"), reward("Card"), selection()
+        )
+        self.assertEqual(run(api, "chain gold potion card"), "completed")
+        self.assertEqual([a["args"]["reward_index"] for a in api.calls], [0, 0, 0])
+        for changed in (reward("Card", "Card"), reward("Potion"), reward()):
+            api = Recorded(reward("Gold", "Card"), changed)
+            self.assertIn("1/2", run(api, "chain gold card"))
+        api = Recorded(reward("Gold", "Potion"), reward("Potion"))
+        api.frames[1]["frame"]["raw"]["rewards"][0]["description"] = "other"
+        self.assertIn("1/2", run(api, "chain gold potion"))
+        self.assertIn("1/2", run(Recorded(reward("Gold", "Potion"), reward("Potion")), "chain gold next"))
+
+    def test_map(self):
+        m = screen(
+            "MAP",
+            "map_select",
+            [option("select_map_node", row=2, col=3)],
+            choices=[dict(row=2, col=3, type="RestSite", marked=False)],
+        )
+        picked = screen("CARD_SELECTION", "card_reward", [option("select_card_reward", card_index=2)])
+        api = Recorded(picked, reward(), m, selection())
+        self.assertEqual(run(api, "chain 0 next map:2:3:RestSite"), "completed")
+        self.assertEqual(len(api.calls), 3)
+        for token in ("map:2:2", "map:2:3:Elite", "map:2:3*"):
+            self.assertIn("1/2", run(Recorded(reward(), m), "chain next " + token))
+        for text in ("chain next 2", "chain gold skip", "chain gold gold", "chain card next"):
+            with self.assertRaises(ValueError):
+                run(Recorded(reward()), text)
+        blocked = reward()
+        blocked["frame"]["raw"]["blocked_potion"] = {"slot": 1}
+        with self.assertRaises(ValueError):
+            run(Recorded(blocked, m), "chain next map:2:3")
+
+    def test_chest(self):
+        def chest(action):
+            return screen("CHEST", "navigation", [option(action)])
+
+        api = Recorded(chest("ui_open_chest"), chest("ui_claim_chest_relic"), chest("ui_proceed"), reward())
+        self.assertEqual(run(api, "chain open take next"), "completed")
+        api = Recorded(chest("ui_open_chest"), selection())
+        self.assertIn("1/2", run(api, "chain open take"))
+
+    def test_multi(self):
+        a = selection()
+        b = copy.deepcopy(a)
+        b["frame"]["raw"].update(selected_count=1, selected_indices=[2])
+        c = copy.deepcopy(b)
+        c["frame"]["raw"].update(selected_count=2, selected_indices=[2, 0], can_confirm=True)
+        menus(c, option("confirm_selection"))
+        api = Recorded(a, b, c, reward())
+        self.assertEqual(run(api, "chain c2 c0 confirm"), "completed")
+        b["frame"]["raw"]["cards"].reverse()
+        self.assertIn("1/2", run(Recorded(a, b), "chain c2 c0"))
+        b = copy.deepcopy(a)
+        b["frame"]["raw"]["cards"].pop(0)
+        for i, card in enumerate(b["frame"]["raw"]["cards"]):
+            card["index"] = i
+        b["frame"]["raw"]["selected_count"] = 1
+        api = Recorded(a, b, c)
+        self.assertEqual(run(api, "chain c0 c2"), "completed")
+        self.assertEqual(api.calls[-1]["args"], {"indices": "1"})

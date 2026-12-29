@@ -192,7 +192,7 @@ def overview(view, show_boss=True, short=False):
                 print(v["index"], v["reward_type"], v["description"], "不可领" if not v.get("claimable") else "")
         if raw.get("blocked_potion"):
             print("药水受阻", compact(raw["blocked_potion"]))
-    if frame.get("reason"):
+    if frame.get("reason") and frame["reason"] != "decision_available":
         print(frame["reason"])
     if others:
         print(others)
