@@ -2,6 +2,7 @@ using MegaCrit.Sts2.Core.Nodes.Events.Custom.CrystalSphere;
 using Godot;
 using System.Reflection;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Combat.History.Entries;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.Entities.Merchant;
@@ -316,6 +317,7 @@ internal static class GameActionService
 
         var target = ResolveCardTarget(request, combatState, card);
 
+        int priorEvents = CombatManager.Instance.History.Entries.Count();
         if (!card.TryManualPlay(target))
         {
             throw new ApiException(409, "invalid_action", "Card cannot be played in the current state.", new
@@ -328,7 +330,7 @@ internal static class GameActionService
             });
         }
 
-        var stable = await WaitForPlayCardTransitionAsync(card, TimeSpan.FromSeconds(5));
+        var stable = await WaitForPlayCardTransitionAsync(card, priorEvents, TimeSpan.FromSeconds(5));
 
         return new ActionResponsePayload
         {
@@ -676,7 +678,7 @@ internal static class GameActionService
         });
     }
 
-    private static async Task<bool> WaitForPlayCardTransitionAsync(CardModel card, TimeSpan timeout)
+    private static async Task<bool> WaitForPlayCardTransitionAsync(CardModel card, int priorEvents, TimeSpan timeout)
     {
         if (NGame.Instance == null)
         {
@@ -689,7 +691,7 @@ internal static class GameActionService
         {
             await NGame.Instance.ToSignal(NGame.Instance.GetTree(), SceneTree.SignalName.ProcessFrame);
 
-            if (IsPlayCardStable(card))
+            if (IsPlayCardStable(card, priorEvents))
             {
                 return true;
             }
@@ -700,10 +702,10 @@ internal static class GameActionService
             }
         }
 
-        return IsPlayCardStable(card);
+        return IsPlayCardStable(card, priorEvents);
     }
 
-    private static bool IsPlayCardStable(CardModel card)
+    private static bool IsPlayCardStable(CardModel card, int priorEvents)
     {
         if (!CombatManager.Instance.IsInProgress)
         {
@@ -712,7 +714,14 @@ internal static class GameActionService
 
         if (card.Pile?.Type == PileType.Hand)
         {
-            return false;
+            // The same instance may already have returned to hand between frames.
+            // A finished entry precedes after-play hooks, so also require an idle queue.
+            return RunManager.Instance.ActionExecutor.CurrentlyRunningAction == null
+                && RunManager.Instance.ActionQueueSet.GetReadyAction() == null
+                && !IsPlayCardAwaitingPlayerInput()
+                && CombatManager.Instance.History.Entries.Skip(priorEvents).OfType<CardPlayFinishedEntry>()
+                    .Any(e => ReferenceEquals(e.CardPlay.Card, card) && !e.CardPlay.IsAutoPlay
+                        && e.CardPlay.IsLastInSeries);
         }
 
         return ArePlayerDrivenActionsSettled();

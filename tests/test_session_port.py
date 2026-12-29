@@ -35,7 +35,7 @@ class SessionPortTest(unittest.TestCase):
                         ns["get_for_read"]("look card h2 p0 h2 c5 | detail d8 | power h9")
                         ns["get"].__globals__["reward_text"] = True
                         ns["get_for_read"]("card h0 c0&x=2")
-                    self.assertEqual(paths, ["/observation", "/observation?card_text=h2,c5,d8",
+                    self.assertEqual(paths, ["/observation", "/observation?card_text=h2,p0,c5,d8",
                                              "/observation?card_text=reward,h0"])
                 else:
                     with self.assertRaises(ValueError):

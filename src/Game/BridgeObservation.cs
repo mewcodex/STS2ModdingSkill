@@ -168,6 +168,7 @@ internal static partial class GameStateService
                     }).ToArray(),
             },
         };
+        text?.ReadTooltips(player);
         // Keep draw composition but canonicalize BEFORE it crosses the HTTP boundary.
         raw["draw_pile_count"] = pcs?.DrawPile.Cards.Count ?? 0;
         raw["draw_pile_public"] = pcs?.DrawPile.Cards.GroupBy(c => c.Id.ToString())

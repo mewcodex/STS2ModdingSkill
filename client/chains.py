@@ -194,6 +194,13 @@ def _same(expected, actual, reasons):
             if expected.get(field) != actual.get(field) and label not in reasons:
                 if field in ("discard_pile", "exhaust_pile"):
                     label += pile_note(expected.get(field), actual.get(field))
+                if field == "player" and isinstance(expected.get(field), dict) and isinstance(actual.get(field), dict):
+                    before, after = expected[field], actual[field]
+                    changed = [name for k, name in (("hp", "血"), ("block", "盾"), ("powers", "状态"),
+                               ("relics", "遗物"), ("potions", "药水"), ("deck", "牌组"))
+                               if before.get(k) != after.get(k)]
+                    if changed:
+                        label += "（" + "、".join(changed) + "）"
                 reasons.append(label)
     return False
 
@@ -239,6 +246,12 @@ def damage_preview_only(old, new, target):
         if type(x) is not int or type(y) is not int or y < x or dict(a, stats=dict(a["stats"], damage=y)) != b:
             return False
     return True
+
+
+def whole_preview(value):
+    # Decimal previews can arrive as 6.0. Never guess which way 6.25 will round.
+    return (type(value) is int or
+            type(value) is float and value.is_integer() and abs(value) < 2**53)
 
 
 def changed_as_planned(before, after, args, guard=None, basic=False, reasons=None):
@@ -315,21 +328,22 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
                 None,
             )
             hit = (preview or card.get("preview_stats") or {}).get("damage", 0)
-        if not isinstance(hit, int) or hit < 0:
+        if not whole_preview(hit) or hit < 0:
             return False
+        hit = int(hit)
         hits = (card.get("stats") or {}).get("hitcount", 1)
-        if not isinstance(hits, int) or hits < 1:
+        if not whole_preview(hits) or hits < 1:
             return False
-        hit *= hits
+        hit *= int(hits)
         hp, shield = e["hp"], e["block"]
         e["hp"] = guard.get(f"t{i}", hp - max(0, hit - shield))
         e["block"] = guard.get(f"s{i}", max(0, shield - hit))
         if e["hp"] <= 0 or e["hp"] > hp:
             return False
     block = stats.get("block", 0)
-    if not isinstance(block, int):
+    if not whole_preview(block):
         return False
-    r["player"]["block"] = guard.get("b", r["player"]["block"] + block)
+    r["player"]["block"] = guard.get("b", r["player"]["block"] + int(block))
     for i, c in enumerate(r["hand"]):
         c["index"] = i
         # Losing affordability also disables unplayed expensive cards.

@@ -81,6 +81,19 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_whole_decimal_preview_and_player_drift(self):
+        for value in (5.0, 5.25, float("inf"), True, "5"):
+            a, b, c = combat()
+            a["frame"]["raw"]["hand"][0]["preview_stats"] = {"damage":value, "block":0.0}
+            api = Recorded(a,b,c)
+            run(api,"chain 1 3")
+            self.assertEqual(len(api.calls), 2 if value == 5.0 else 1)
+        a,b,c = combat()
+        b["frame"]["raw"]["player"]["relics"] = [dict(id="RELIC.TEST")]
+        api = Recorded(a,b,c)
+        self.assertIn("自身（遗物）", run(api,"chain 1 3"))
+        self.assertEqual(len(api.calls),1)
+
     def test_after_play_upgrade_checks_all_other_fields(self):
         for pile in ("discard_pile", "exhaust_pile"):
             a, b, c = combat()

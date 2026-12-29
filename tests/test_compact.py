@@ -10,6 +10,25 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_tooltips_use_real_slots_and_ids(self):
+        obs = state()
+        player = obs["frame"]["raw"]["player"]
+        player.update(potions=[dict(id="POTION.EXAMPLE", name="EXAMPLE", index=2, can_use=True)],
+                      relics=[dict(id="RELIC.TEST", name="TEST", counter=1, vars={"Rate":30})])
+        obs["card_text"] = {
+            "p2": dict(id="POTION.EXAMPLE", title="示例药水", text="获得[gold]力量[/gold]。", source="tooltip"),
+            "r0": dict(id="RELIC.TEST", title="示例遗物", text="在下一轮抽牌。", source="tooltip")}
+        text = capture(brief.inspect, obs, "card p2 r0")
+        self.assertIn("示例药水 获得力量。", text)
+        self.assertIn("示例遗物 在下一轮抽牌。", text)
+        self.assertIn("can_use", text)
+        self.assertIn("counter", text)
+        self.assertIn('基础变量{"Rate":30}', text)
+        with self.assertRaises(ValueError):
+            brief.inspect(obs, "card p0")
+        obs["card_text"]["p2"]["id"] = "POTION.OTHER"
+        self.assertNotIn("示例药水", capture(brief.inspect, obs, "card p2"))
+
     def test_public_rows_keep_sources_and_slots(self):
         cards = [dict(name="打击", cost=1, source_zone=z) for z in ("Hand", "Draw")]
         raw = dict(cards=cards, selected_indices=[0], selection_context=dict(source_zone="rows"))
@@ -26,7 +45,8 @@ class CompactTest(unittest.TestCase):
     def test_native_text_is_supplemental(self):
         obs = state()
         card = obs["frame"]["raw"]["hand"][0]
-        card.update(description="获得{Block:diff()}格挡。", preview_stats={"block": 7})
+        card.update(description="获得{Block:diff()}格挡。", preview_stats={"block": 7},
+                    preview_by_target=[dict(enemy_index=0, stats={"block":7})])
         stamp = step.key(obs)
         icon = "[img]res://images/packed/sprite_fonts/purple_energy_icon.png[/img]"
         entry = dict(id=card["id"], source="label",
@@ -36,7 +56,8 @@ class CompactTest(unittest.TestCase):
         shown = capture(brief.inspect, view, "card h0")
         self.assertIn("界面 获得7点格挡。额外⚡⚡", shown)
         self.assertNotIn("res://", shown)
-        self.assertIn("预览", shown)
+        self.assertIn('预览=目标0{"block":7}', shown)
+        self.assertIn('基础{"block":5}', shown)
         self.assertIn("{Block:diff()}", capture(brief.inspect, view, "detail h0"))
         self.assertNotIn("界面", capture(brief.inspect, view, "card h1"))
         self.assertEqual(stamp, step.key(obs))
@@ -190,7 +211,7 @@ class CompactTest(unittest.TestCase):
         for dense in (True, False):
             display = capture(lambda:brief.overview(obs, dense=dense, reward_text=True))
             self.assertIn("0=c0 同名@1附GLAM1 界面 造成6点伤害。 重放1。", display)
-            self.assertNotIn("数值", display)
+            self.assertNotIn("基础{", display)
             self.assertIn("1=c1 同名@1 说明1", display)
         frame["options"][:2] = reversed(frame["options"][:2])
         self.assertIsNone(brief.reward_choices(frame))

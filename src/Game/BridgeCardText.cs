@@ -1,5 +1,6 @@
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.UI;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -12,6 +13,25 @@ internal sealed class BridgeCardText(string? request)
     private readonly HashSet<string> _slots = new((request ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
         .Take(64), StringComparer.Ordinal);
     public Dictionary<string, object> Entries { get; } = new();
+
+    public void ReadTooltips(Player player)
+    {
+        foreach (var slot in _slots)
+        {
+            if (slot.Length < 2 || slot[0] is not ('r' or 'p') ||
+                !int.TryParse(slot.AsSpan(1), out var index) || index < 0) continue;
+            try
+            {
+                var model = slot[0] == 'p' ? (AbstractModel?)player.PotionSlots.ElementAtOrDefault(index)
+                    : player.Relics.ElementAtOrDefault(index);
+                if (model == null) continue;
+                var tip = model is PotionModel p ? p.HoverTip : ((RelicModel)model).HoverTip;
+                if (!string.IsNullOrWhiteSpace(tip.Description))
+                    Entries[slot] = new { id = model.Id.ToString(), title = tip.Title, text = tip.Description, source = "tooltip" };
+            }
+            catch (Exception) { /* Some mods lack a formatted tooltip. Keep the public ID and variables. */ }
+        }
+    }
 
     public void Read(string zone, int index, CardModel card, NCardHolder? holder = null, bool reward = false)
     {

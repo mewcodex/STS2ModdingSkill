@@ -435,7 +435,8 @@ def concise_details(data, *, text="", token=""):
     if not (specs and placeholder):
         info.pop("id", None)
     parts = [str(info.pop(k)) for k in ("type", "target_type", "rarity") if k in info]
-    for k, label in (("stats", "数值"), ("preview_stats", "预览")):
+    preview = info.get("preview_stats")
+    for k, label in (("stats", "基础"), ("preview_stats", "预览")):
         if values := info.pop(k, None):
             parts.append(label + compact(values))
     targets = info.pop("preview_by_target", None)
@@ -449,9 +450,14 @@ def concise_details(data, *, text="", token=""):
             if entry["stats"]:
                 by_value[compact(entry["stats"])].append(str(entry["enemy_index"]))
         else:
+            if preview and (same := by_value.pop(compact(preview), None)):
+                parts[-1] = "预览=目标" + ",".join(same) + compact(preview)
             parts.extend("目标" + ",".join(ids) + value for value, ids in by_value.items())
     if info.get("keywords") == []:
         del info["keywords"]
+    if token.startswith(("p", "r")) and text and "vars" in info:
+        if variables := info.pop("vars"):
+            parts.append("基础变量" + compact(variables))
     if summarized:
         del info["runtime_specs"]
         if placeholder:
@@ -464,15 +470,19 @@ def concise_details(data, *, text="", token=""):
 
 def native_text(view, token, card):
     entries = view.get("card_text")
-    if token[0] not in "hcd" or not isinstance(entries, dict):
+    if token[0] not in "hcdpr" or not isinstance(entries, dict):
         return ""
     row = entries.get(token[0] + str(int(token[1:])))
+    sources = ("tooltip",) if token[0] in "pr" else ("label", "pile")
     if (not isinstance(row, dict) or not card.get("id") or row.get("id") != card["id"]
-            or not isinstance(row.get("text"), str) or row.get("source") not in ("label", "pile")):
+            or not isinstance(row.get("text"), str) or row.get("source") not in sources):
         return ""
     text = g.plain_text(row["text"])
     if not text or re.fullmatch(r"\S+\.description", text, re.I):
         return ""
+    if row["source"] == "tooltip":
+        title = row.get("title")
+        return (g.plain_text(title) + " " if isinstance(title,str) else "") + text
     return ("界面 " if row["source"] == "label" else "牌面 ") + text
 
 
@@ -509,15 +519,15 @@ def inspect(view, query):
             text = native or g.card_text(c)
             full = op == "detail" or not c.get("name") or not (text or data.get("runtime_specs"))
             label = item(c, dense=not full) if token[0] not in "pr" else g.label(c)
-            if native and full:
+            if native and full and token[0] in "hcd":
                 data["template"] = c.get("description")
-            elif native:
+            elif native and not full and token[0] in "hcd":
                 # The game may append keywords or enchantment text after the base description.
                 simple, rest = fill_numbers(g.card_text(c), data)
                 shown = native.partition(" ")[2]
                 if simple == shown or shown.startswith(simple + " "):
                     data = rest
-            elif not full:
+            elif not native and not full:
                 text, data = fill_numbers(text, data)
             if not full and isinstance(c.get("enchantment"), str) and c["enchantment"].startswith("ENCHANTMENT."):
                 data.pop("enchantment", None)  # Already included with its amount in the label.
