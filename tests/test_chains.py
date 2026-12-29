@@ -116,6 +116,33 @@ class Combat(unittest.TestCase):
         self.assertIn("敌人（t0 SHRINK实际2）", reason)
         self.assertEqual(len(api.calls),1)
 
+    def test_single_orb_into_free_slot(self):
+        a,b,c = combat()
+        for i,f in enumerate((a,b,c)):
+            left = dict(orb_id="LIGHTNING_ORB", name="闪电", slot_index=0, passive_value=3,
+                        evoke_value=8, is_front=True)
+            right = dict(orb_id="FROST_ORB", name="冰霜", slot_index=1, passive_value=2,
+                         evoke_value=5, is_front=False)
+            f["frame"]["raw"].update(orb_capacity=2, orbs=[left,right] if i else [left])
+        for guard in ("冰霜:2:5","FROST_ORB:2:5"):
+            self.assertEqual(run(Recorded(a,b,c), "chain 1 3?orb="+guard), "completed")
+        for guard in ("","?orb=冰霜:2:6","?orb=闪电:2:5","?orb=冰霜:3:5"):
+            api=Recorded(a,b,c)
+            run(api,"chain 1 3"+guard)
+            self.assertEqual(len(api.calls),1)
+        for drift in (lambda r:r["orbs"][0].update(passive_value=4),
+                      lambda r:r["orbs"][-1].update(is_front=True),
+                      lambda r:r.update(orb_capacity=3),lambda r:r["orbs"].pop(0)):
+            api=Recorded(a,b,c)
+            drift(api.frames[1]["frame"]["raw"])
+            run(api,"chain 1 3?orb=冰霜:2:5")
+            self.assertEqual(len(api.calls),1)
+        a["frame"]["raw"]["orb_capacity"]=1
+        api=Recorded(a,b,c)
+        with self.assertRaises(ValueError):
+            run(api,"chain 1 3?orb=冰霜:2:5")
+        self.assertEqual(api.calls,[])
+
     def test_after_play_upgrade_checks_all_other_fields(self):
         for pile in ("discard_pile", "exhaust_pile"):
             a, b, c = combat()

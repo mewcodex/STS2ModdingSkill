@@ -76,6 +76,11 @@ def parse(token):
     guard = {}
     if sep:
         for part in tail.split(","):
+            orb = re.fullmatch(r"orb=([\w-]+):(-?\d+):(-?\d+)", part)
+            if orb:
+                require("orb" not in guard, "只能核对一个新增球")
+                guard["orb"] = (orb[1], int(orb[2]), int(orb[3]))
+                continue
             m = re.fullmatch(r"(e|b|hp|stars|out|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+|-[1-9]\d*|off)", part)
             require(
                 m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
@@ -122,8 +127,8 @@ def matches(raw, guard):
         values[f"t{n}"] = enemy["hp"]
         values[f"s{n}"] = enemy["block"]
     for k, value in guard.items():
-        if k == "out":
-            # Checked against the new pile entry in changed_as_planned.
+        if k in ("out", "orb"):
+            # Checked against the exact transition in changed_as_planned.
             continue
         if k in RESOURCES:
             require(k in raw and raw[k] == value, f"{k} 面板变化")
@@ -208,6 +213,8 @@ def _same(expected, actual, reasons):
     if reasons is not None:
         for field, label in (
             ("hand", "手牌"),
+            ("orbs", "球栏"),
+            ("orb_capacity", "球槽"),
             ("enemies", "敌人"),
             ("player", "自身"),
             ("context", "回合或资源"),
@@ -300,6 +307,19 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
                 return False
             r[key] = guard[key]
     card = r["hand"].pop(args["card_index"])
+    if not basic and "orb" in guard:
+        old, new, capacity = r.get("orbs"), actual.get("orbs"), r.get("orb_capacity")
+        if (not isinstance(old, list) or not isinstance(new, list) or type(capacity) is not int
+                or len(old) >= capacity or len(new) != len(old)+1 or new[:-1] != old):
+            return False
+        orb = new[-1]
+        name, passive, evoke = guard["orb"]
+        if (not isinstance(orb, dict) or not orb.get("orb_id")
+                or name not in (orb.get("name"), orb["orb_id"])
+                or orb.get("slot_index") != len(old) or orb.get("is_front") is not (not old)
+                or orb.get("passive_value") != passive or orb.get("evoke_value") != evoke):
+            return False
+        old.append(orb)
     stars = card.get("star_cost") or 0
     if not basic and stars:
         bank = r["context"].get("stars")
@@ -450,6 +470,9 @@ def combat_plan(obs, stamp, tokens):
     result, used = [], []
     for j, (name, guard) in enumerate(tokens):
         require(j or "out" not in guard, "out 只能检查上一步离手的牌")
+        if "orb" in guard:
+            require(j and isinstance(raw.get("orbs"), list) and type(raw.get("orb_capacity")) is int
+                    and len(raw["orbs"]) < raw["orb_capacity"], "orb 只用于上一步向空槽新增一个球")
         require(j or all(v is not None for v in guard.values()), "off 只能检查上一步移除的状态")
         require(all(k in raw for k in RESOURCES.keys() & guard.keys()), "当前没有此面板")
         if "stars" in guard:
