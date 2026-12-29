@@ -50,7 +50,7 @@ python '<skill>/scripts/check_package.py' '<workspace>' --workshop
 
 用户只要求“写指南/准备发布包”不等于实际上传授权。需要确认时先把可审阅包和元数据做好；已有授权直接执行，不再重复问。
 
-6. 按[提交与审核的验收](#提交与审核的验收)记录工具返回和目标条目 ID。首次完整成功后，核对上传器保存的 `mod_id.txt`。用户要求免复核时，提交并报告工具可见结果即可。
+6. 按[提交与审核的验收](#提交与审核的验收)记录本次回执和目标条目 ID。首次成功时核对本地 `mod_id.txt`。常规上传到此结束。
 
 首次可能需用户在 Steam 接受 Workshop 协议；工具会提示，私密条目/审核状态也会影响可见性。遵从实际提示处理，不为文档任务执行任何发布动作。
 
@@ -78,11 +78,13 @@ python '<skill>/scripts/check_package.py' '<workspace>' --workshop
 
 常见 tags 包括 Cards、Characters、Relics、QoL、Cosmetics、Tools & APIs 等；选当前工具/Workshop 支持且描述准确的标签，Tools & APIs 仅给真正的工具/接口库。当前模板的可见性包括 `private/public/unlisted/friends_only`；内容分级值见 [官方 template](https://github.com/megacrit/sts2-mod-uploader/blob/d7b7e6b16c413d5a124f474f9e5104ef01f76ab1/template/README.md)，不要机械填满。
 
-JSON 用序列化器编码实际换行。Steam 正文用 BBCode 时，提交前先检查源文、标记和语言标签。需要实页验收时，按[提交与审核的验收](#提交与审核的验收)选择可访问的入口。
+JSON 用序列化器编码实际换行。使用 BBCode 时，提交前检查源文、标记和语言标签。仅在用户明确要求检查线上展示时，再按[提交与审核的验收](#提交与审核的验收)核对。
 
 ## 更新：省略、null、空数组不是一回事
 
 复用既有工作区的 `mod_id.txt`。若为每个版本生成新目录，用当前上传器帮助确认 `upload -w <workspace> -i <PublishedFileId>`，显式指定已知条目。只改内容而保留既有额外预览时，使用没有 `previews/` 的工作区。
+
+仅更新 DLL/PCK 时，提交前核对上传工具对条目元数据和兼容分支的处理，按已确认的发布范围配置。
 
 在上述官方 commit 的 [UploadCommand.cs](https://github.com/megacrit/sts2-mod-uploader/blob/d7b7e6b16c413d5a124f474f9e5104ef01f76ab1/src/UploadCommand.cs) 中：
 
@@ -104,9 +106,11 @@ JSON 用序列化器编码实际换行。Steam 正文用 BBCode 时，提交前�
 
 ## 提交与审核的验收
 
-当前 STS2 创意工坊的新发布与更新按后台审核流程处理。**常规上传无需检查公开可见性，也无需等待或轮询审核。** 用工具退出码、`mod-uploader.log` 的 Steam 结果和目标 `PublishedFileId` 记录提交。工具确认成功时报告「已提交」，公开状态另记。`public` 表示配置的可见性。
+**常规上传拿到本次成功回执即结束。** 新发布和更新都要经过后台审核。用上传器返回结果和本次 `mod-uploader.log` 中的 Steam 结果核对提交，记录目标 `PublishedFileId`。确认成功就报告「已提交」，不要写成「已过审」或「玩家已收到」。`public` 仅表示配置的可见性。
 
-需要查看这一次上传的审核状态或拒绝原因时，使用支持该命令的官方版本，运行 `ModUploader.exe status -w <workspace>`。保留上传器写在 `mod_id.txt` 旁的 `uploaded_content.txt`；条目 ID 与本次上传记录用途不同。按返回报告等待、批准或未批准及相应规则。缺少上传记录时不要为查询而重传，可由已登录且有管理权限的作者查条目页面。 [官方上传器说明](https://github.com/megacrit/sts2-mod-uploader#checking-whether-your-upload-was-approved)
+默认不运行 `status`，不查工坊页面或 Web API，不比对线上 manifest，不下载订阅包，也不等待或轮询审核。审核和分发有延迟，即使仍显示旧版或查不到新版，也不要据此判定失败或重传。用户明确要求检查审核状态、公开页或订阅版本时，只查指定项。
+
+用户明确要求查看本次审核状态或拒绝原因时，用支持该命令的官方上传器运行 `ModUploader.exe status -w <workspace>`。保留与 `mod_id.txt` 同目录的 `uploaded_content.txt`。条目 ID 与本次上传记录用途不同，缺少记录时不要为查询而重传。 [官方上传器说明](https://github.com/megacrit/sts2-mod-uploader#checking-whether-your-upload-was-approved)
 
 v0.3.0 的 `status` 有独立的退出码。先确认执行的是查询命令，再解释返回值。 [查询实现](https://github.com/megacrit/sts2-mod-uploader/blob/v0.3.0/src/StatusCommand.cs) · [状态与退出码](https://github.com/megacrit/sts2-mod-uploader/blob/v0.3.0/src/ReviewStatus.cs)
 
@@ -121,10 +125,10 @@ v0.3.0 的 `status` 有独立的退出码。先确认执行的是查询命令，
 
 用户另行要求验证玩家可见性或订阅版本时，待条目可公开访问再查同一 ID。验证订阅加载时排除本地同 ID 开发版的遮蔽。
 
-需要回验时，记录上传回执、条目与分支登记的内容清单，以及客户端实际收到的包。一次更新中，公开记录与 Steam 公布的内容清单已指向新版，同一条目的实际下载仍是旧 manifest。要确认订阅端拿到了此版本，取对应分支的下载副本，比对关键文件或包哈希。仅更新 DLL/PCK 时先核对上传工具是否会修改条目元数据或兼容分支范围，按已确认的发布范围配置。
+验证订阅版本时，按目标分支比对实际下载包与候选包的关键文件或哈希。条目更新记录、服务端 manifest 和实际下载可能不同步。
 
 ## 超时与部分成功
 
-Mega Crit uploader v0.2.0 的实测案例在 `CommittingChanges` 后返回 `k_EResultTimeout`，Steam 已保存内容包、封面和额外预览。该版工具在内容提交收到成功结果后才同步依赖并写 `mod_id.txt`。只有进度或超时结果时，报告「提交结果未确认」并保留日志。日志已给出数字 ID 时，按同一 ID 对账，避免创建重复条目。确认条目归当前作者后，可把 ID 保存回工作区。
+仅有进度提示、上传超时或回执矛盾时，保留本次日志和已有条目 ID，报告「提交结果未确认」。先查本地记录，避免重复提交或新建条目。公开页面不能替代本次上传回执。曾有 v0.2.0 在 `CommittingChanges` 后超时但 Steam 已保存内容的情况，缺少 `mod_id.txt` 也不足以证明未提交。
 
-需要处理部分成功时，按日志分别核对内容提交、必需项和预览。在已登录且有权限的入口核对同一条目，只处理确认缺失且已获授权的部分。看到明确待审提示时，保留原提交并结束常规更新。
+部分成功时，按本次工具日志分别报告内容、依赖和预览的结果。只处理确认缺失且已获授权的部分。
