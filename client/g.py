@@ -19,7 +19,7 @@ def _icon(match):
 
 def plain_text(text):
     text = re.sub(r"\[img(?:[ =][^\]]*)?\]([^\[]+)\[/img\]", _icon, text)
-    tags = r"\[/?(?:center|color|font_size|font|b|i|u|s|outline_size|outline_color|wave|shake|url|gold|red|blue|green|purple|orange|yellow|gray|grey|white|pink|aqua|cyan)(?:[ =][^\]]*)?\]"
+    tags = r"\[/?(?:center|color|font_size|font|b|i|u|s|outline_size|outline_color|wave|shake|jitter|sine|url|gold|red|blue|green|purple|orange|yellow|gray|grey|white|pink|aqua|cyan)(?:[ =][^\]]*)?\]"
     return re.sub(tags, "", text).replace("\n", " ").strip()
 
 

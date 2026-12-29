@@ -348,6 +348,9 @@ class CompactTest(unittest.TestCase):
             extra["command"]["args"] = dict({"alternative_index":1,"label":"重掷"}, **bad)
             self.assertIsNone(brief.reward_choices(frame))
 
+    def test_event_animation_tags_keep_visible_text(self):
+        self.assertEqual(brief.event_body(dict(event_text="[sine][jitter]正文[/jitter][/sine][未知]")), "正文[未知]")
+
     def test_current_event_text(self):
         obs = state()
         raw = dict(decision="event_choice", event_name="TALK", event_text="[gold]正文[/gold]"+"字"*260+"末尾",
