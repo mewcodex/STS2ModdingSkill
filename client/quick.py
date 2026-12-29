@@ -253,7 +253,10 @@ def main():
             console.handle(command, args.stamp)
         except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
             console.stamp = None
-            print(type(exc).__name__, str(exc)[:160], "先 brief 核对，勿自动重发")
+            hint = "先 brief 核对，勿自动重发"
+            if args.loop and isinstance(exc, RuntimeError) and "HTTP 403" in str(exc):
+                hint = "若本局游戏已重启，quit 退出旧控制台，在本局目录重开控制台再 resume，勿重发"
+            print(type(exc).__name__, str(exc)[:160], hint)
             if not args.loop:
                 raise SystemExit(1)
         if not args.loop:
