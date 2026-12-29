@@ -616,7 +616,11 @@ internal static partial class GameStateService
             else if (chest?.relic_options.Length > 1 && !chest.has_relic_been_claimed)
                 frame.reason = "unsupported_relic_choice";
             else if (CanOpenShopInventory(screen) && !ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom))
+            {
                 frame.Add("ui_open_shop", "open_shop_inventory");
+                if (screen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant && CanProceed(screen))
+                    frame.Add("ui_proceed", "proceed");
+            }
             else if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
             // Preserve the existing navigation index. Only offer native, non-targeted
             // potions on an actionable reward screen, never on a modal or while waiting.

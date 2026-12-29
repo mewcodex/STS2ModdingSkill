@@ -2179,7 +2179,7 @@ internal static class GameActionService
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
         var screen = GameStateService.ResolveScreen(currentScreen);
 
-        if (!GameStateService.CanOpenShopInventory(currentScreen) || currentScreen is not NMerchantRoom merchantRoom)
+        if (!GameStateService.CanOpenShopInventory(currentScreen))
         {
             throw new ApiException(409, "invalid_action", "Action is not available in the current state.", new
             {
@@ -2188,7 +2188,12 @@ internal static class GameActionService
             });
         }
 
-        merchantRoom.OpenInventory();
+        if (currentScreen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant fake)
+            fake.MerchantButton.ForceClick();
+        else if (currentScreen is NMerchantRoom merchantRoom)
+            merchantRoom.OpenInventory();
+        else
+            throw new ApiException(409, "invalid_action", "Merchant no longer available.");
         var stable = await WaitForShopInventoryOpenAsync(TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload
