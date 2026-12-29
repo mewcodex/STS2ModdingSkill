@@ -252,7 +252,25 @@ def combat(view, plays, dense=False, previous=None):
         print(line)
 
 
-def candidates(raw, picks, dense=False):
+def duplicate_choice_text(view):
+    """Distinguish same-name combat choices using the visible candidate order."""
+    raw = view["frame"]["raw"]
+    cards = raw.get("cards") or []
+    if (raw.get("selection_context") or {}).get("purpose") != "combat_choice" or not 2 <= len(cards) <= 6:
+        return {}
+    groups = defaultdict(dict)
+    for i, card in enumerate(cards):
+        if not card.get("name"):
+            continue
+        text = native_text(view, f"c{i}", card)
+        if not text:
+            text, _ = fill_numbers(g.card_text(card), card)
+        groups[card["name"]][i] = text
+    return {i: text for group in groups.values() if len(set(group.values())) > 1
+            for i, text in group.items() if text}
+
+
+def candidates(raw, picks, dense=False, descriptions=None):
     ctx = raw.get("selection_context") or {}
     lo, hi = raw.get("min_select", "?"), raw.get("max_select", "?")
     count = f"要求{lo}~{hi}"
@@ -270,6 +288,8 @@ def candidates(raw, picks, dense=False):
         return {"Hand":"手", "Draw":"抽", "Discard":"弃", "Exhaust":"耗"}.get(value, value) + "·"
     print(" ".join(f"c{i}{'*' if i in chosen else ''}{zone(c)}{item(c,dense)}"
                    + ("!" if i in picks else "") for i, c in enumerate(raw.get("cards") or [])))
+    for i, text in sorted((descriptions or {}).items()):
+        print(f"c{i}", text)
     for a in raw.get("alternatives") or []:
         print(a.get("label", "?"))
 
@@ -357,7 +377,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             if not groups:
                 print("当前预览无牌面，可取消预览后对照各包")
         elif screen == "CARD_SELECTION":
-            candidates(raw, picks, dense)
+            candidates(raw, picks, dense, duplicate_choice_text(view) if reward_text else None)
         elif screen == "CARDS_VIEW" and raw.get("cards"):
             print("仅查看", " ".join(f"c{i}{item(c)}" for i, c in enumerate(raw["cards"])))
         elif screen == "SHOP" and "cards" in raw:

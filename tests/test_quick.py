@@ -70,6 +70,19 @@ def capture(fn, *args):
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_duplicate_combat_choices_in_ui_order(self):
+        a = dict(id="CARD.TEST", name="选项", description="造成6点伤害。")
+        b = dict(a, description="获得5点[gold]格挡[/gold]。")
+        r = dict(selection_context=dict(purpose="combat_choice"), cards=[a, b])
+        v = dict(frame=dict(raw=r))
+        self.assertEqual(brief.duplicate_choice_text(v), {0:"造成6点伤害。", 1:"获得5点格挡。"})
+        r["cards"] = [b, b]
+        self.assertEqual(brief.duplicate_choice_text(v), {})
+        v["card_text"] = {"c1": dict(id="CARD.TEST", source="label", text="选择一个目标")}
+        self.assertIn("选择一个目标", brief.duplicate_choice_text(v)[1])
+        r["selection_context"]["purpose"] = "upgrade"
+        self.assertEqual(brief.duplicate_choice_text(v), {})
+
     def test_unlimited_picker(self):
         for lo, hi, label in [(0, 999999999, "任意张"), (1, 999999999, "至少1张"), (0, 3, "要求0~3")]:
             raw = dict(min_select=lo, max_select=hi, cards=[])
