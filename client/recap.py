@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import json
+import re
 from pathlib import Path
 import time
 
@@ -119,7 +120,7 @@ def report(root, detail=False):
             i = (cmd.get("args") or {}).get("card_index")
             c = cards[i] if type(i) is int and 0 <= i < len(cards) else {}
             name = c.get("name") or c.get("id") or "?"
-            uses[name + ("+" if c.get("upgraded") and not name.endswith("+") else "")] += 1
+            uses[name + ("+" if c.get("upgraded") and not re.search(r"\+\d*$", name) else "")] += 1
     print("轨迹", total, dict(status), "计时异常", bad_clock)
     print("完成的手选出牌（含重打）", sum(uses.values()), "另有待核实", pending_plays,
           " ".join(f"{name}×{n}" for name, n in uses.most_common(None if detail else 8)))

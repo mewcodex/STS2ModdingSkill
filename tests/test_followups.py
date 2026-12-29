@@ -191,6 +191,19 @@ class TestFollowups(unittest.TestCase):
             run(api,"chain c1 c2" if zone != "discard" else "chain c1 confirm")
             self.assertEqual(len(api.calls),1)
 
+    def test_optional_hand_all_remaining_then_explicit_confirm(self):
+        a,b,c = optional_picker("AB"), optional_picker("B",[0]), optional_picker("",[0,1])
+        api = Recorded(a,b,c,status="pending")
+        run(api,"chain c0 c1")
+        self.assertEqual([cmd["action"] for cmd in api.calls],["select_cards"]*2)
+        api = Recorded(b,c,nav(),status="pending")
+        run(api,"chain c0 confirm")
+        self.assertEqual([cmd["action"] for cmd in api.calls],["select_cards","confirm_selection"])
+        c["frame"]["raw"]["player"]["hp"] -= 1
+        api = Recorded(b,c,nav(),status="pending")
+        run(api,"chain c0 confirm")
+        self.assertEqual(len(api.calls),1)
+
     def test_full_optional_grid_requires_exact_marks_and_zones(self):
         for zone in ("deck", "rows"):
             a, b = optional_picker("ABCD",zone="deck"), optional_picker("ABCD",[1],"deck")

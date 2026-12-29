@@ -10,6 +10,15 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_numbered_upgrade_round_trips(self):
+        obs = state()
+        f = obs["frame"]
+        f["screen"] = "CARD_SELECTION"
+        f["raw"]["cards"] = [dict(name="示例牌+1", upgraded=True, cost=1)]
+        f["options"] = [option("select_cards", indices="0")]
+        self.assertEqual(brief.item(f["raw"]["cards"][0]), "示例牌+1@1")
+        self.assertEqual(step.resolve(obs, step.key(obs), "card:0:示例牌+1"), f["options"][0])
+
     def test_relic_selection_shows_effects_and_only_explicit_skip(self):
         obs = state()
         f = obs["frame"]

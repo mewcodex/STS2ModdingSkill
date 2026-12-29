@@ -52,7 +52,7 @@ def custom_targets(frame, index, card):
 
 def card_label(card):
     name = label(card)
-    return name + "+" if card.get("upgraded") and not name.endswith("+") else name
+    return name + "+" if card.get("upgraded") and not re.search(r"\+\d*$", name) else name
 
 
 def card_cost(card):

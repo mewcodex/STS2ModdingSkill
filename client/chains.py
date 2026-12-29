@@ -641,17 +641,19 @@ def select_plan(raw, names):
 def planned_picker(first, chosen):
     """Expected public state of an optional combat picker after an explicit selection."""
     src = first.get("selection_context") or {}
-    if (not chosen or not first.get("can_skip") or not first.get("can_confirm")
-            or first.get("min_select") != 0 or first.get("selected_count") != 0
+    count = first.get("selected_count")
+    if (type(count) is not int or count < 0 or (count and src.get("source_zone") != "hand")
+            or not chosen or first.get("can_skip") is not (count == 0) or not first.get("can_confirm")
+            or first.get("min_select") != 0
             or first.get("selected_indices")
             or not (src.get("purpose") == "combat_choice"
                     or (src.get("purpose") == "discard" and src.get("source_zone") == "hand"))
             or src.get("provenance") != "gui_selector" or not src.get("in_combat")
             or src.get("source_zone") not in ("hand", "deck", "rows")
-            or not src.get("can_skip") or src.get("min_select") != 0
+            or src.get("can_skip") is not (count == 0) or src.get("min_select") != 0
             or src.get("max_select") != first.get("max_select")):
         return None
-    result = dict(first, can_skip=False, selected_count=len(chosen),
+    result = dict(first, can_skip=False, selected_count=count + len(chosen),
                   selection_context=dict(src, can_skip=False))
     if src["source_zone"] in ("deck", "rows"):
         result["selected_indices"] = sorted(chosen)
@@ -665,7 +667,9 @@ def planned_sequence(first, plan):
     # Filling an optional picker can submit the selection itself. Never add a click.
     return plan[-1] is None or (
         first.get("can_skip") and first.get("min_select") == 0
-        and first.get("max_select") == len(plan)
+        and (first.get("max_select") == len(plan) or (
+            (first.get("selection_context") or {}).get("source_zone") == "hand"
+            and len(first.get("cards") or []) == len(plan)))
         and (first.get("selection_context") or {}).get("source_zone") in ("hand", "deck", "rows"))
 
 
