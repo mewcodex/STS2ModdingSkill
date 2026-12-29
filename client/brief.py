@@ -192,6 +192,8 @@ def menu(frame, drinks=None, purchases=None):
             desc = g.target_label(raw, args.get("target_index"))
         elif action == "cancel_target":
             desc = "取消选目标"
+        elif action == "confirm_target":
+            desc = "确认所选目标"
         elif action == "close_cards_view":
             desc = "关闭卡牌预览"
         elif action == "panel_action":

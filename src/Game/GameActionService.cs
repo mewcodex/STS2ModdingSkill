@@ -75,6 +75,7 @@ internal static class GameActionService
             "play_card" => ExecutePlayCardAsync(request),
             "bridge_choose_target" => ExecuteBridgeTargetAsync(request.option_index),
             "bridge_cancel_target" => ExecuteBridgeTargetAsync(null),
+            "bridge_confirm_target" => ConfirmBridgeTargetAsync(),
             "choose_relic" or "skip_relic" => ExecuteRelicSelectionAsync(actionName, request.option_index),
             "preview_bundle" or "confirm_bundle" or "cancel_bundle" or "skip_bundle" => ExecuteBundleAsync(request),
             "leave_pending_rewards" => LeavePendingRewardsAsync(),
@@ -152,6 +153,15 @@ internal static class GameActionService
         return new ActionResponsePayload { action = action, status = closed ? "completed" : "pending", stable = closed };
     }
 
+    private static async Task<ActionResponsePayload> ConfirmBridgeTargetAsync()
+    {
+        var button = GameStateService.BridgeTargetConfirm()
+            ?? throw new ApiException(409, "invalid_action", "Target confirmation is unavailable.");
+        button.ForceClick();
+        await WaitForNextFrameAsync();
+        return new ActionResponsePayload { action = "confirm_target", status = "completed", stable = true };
+    }
+
     private static async Task<ActionResponsePayload> ExecuteBridgeTargetAsync(int? targetIndex)
     {
         var picker = NTargetManager.Instance;
@@ -163,6 +173,10 @@ internal static class GameActionService
             if (index < 0 || index >= candidates.Length)
                 throw new ApiException(409, "invalid_target", "Target picker candidate changed.");
             picker.OnNodeHovered(candidates[index]);
+            var hovered = typeof(NTargetManager).GetProperty("HoveredNode",
+                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            if (hovered != null && !ReferenceEquals(hovered.GetValue(picker), candidates[index]))
+                throw new ApiException(409, "invalid_target", "Target picker rejected this candidate.");
             picker._Input(new InputEventAction { Action = MegaCrit.Sts2.Core.ControllerInput.MegaInput.select, Pressed = true });
         }
         else

@@ -315,6 +315,12 @@ internal static partial class GameStateService
                 frame.Add("choose_target", "bridge_choose_target", new { target_index = i }, option: i);
             }
             frame.Add("cancel_target", "bridge_cancel_target");
+            if (BridgeTargetConfirm() is { } confirm)
+            {
+                raw["can_confirm"] = true;
+                frame.Identities.Add(confirm);
+                frame.Add("confirm_target", "bridge_confirm_target");
+            }
             frame.reason = "decision_available";
             return frame;
         }
@@ -645,6 +651,18 @@ internal static partial class GameStateService
     {
         var index = enemies.IndexOf(node.Entity);
         return index >= 0 ? index : null;
+    }
+
+    // Some targeting overlays reuse the hand's native confirmation button.
+    // Never infer confirmation from the number of clicks or from a hovered node.
+    internal static MegaCrit.Sts2.Core.Nodes.CommonUi.NConfirmButton? BridgeTargetConfirm()
+    {
+        if (NTargetManager.Instance?.IsInSelection != true
+            || NCombatRoom.Instance?.Ui?.Hand is not { IsInCardSelection: false } hand
+            || !TryGetCombatHandConfirmButton(hand, out var button)
+            || button is not { IsEnabled: true } || !button.IsVisibleInTree())
+            return null;
+        return button;
     }
 
     internal static NCreature[] BridgeTargetCandidates(NTargetManager picker, List<Creature>? enemies = null)

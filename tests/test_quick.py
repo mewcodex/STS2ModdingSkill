@@ -82,6 +82,9 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("0=候选1 TOUGH_EGG 22血", text)
         self.assertIn("1=候选0 OVICOPTER 33血", text)
         self.assertIn("2=取消选目标", text)
+        self.assertNotIn("确认所选目标", text)
+        frame["options"].append(option("confirm_target"))
+        self.assertIn("3=确认所选目标", capture(brief.overview, view))
         # A filtered picker can expose a single enemy from combat slot 1.
         frame["raw"]["enemies"] = [dict(id="MONSTER.QUEEN", hp=419, combat_index=1, block=20)]
         frame["options"].pop(0)
