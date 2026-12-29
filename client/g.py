@@ -44,7 +44,20 @@ def card_cost(card):
     return f"{energy} + {stars}★" if stars else str(energy)
 
 
-def resources(raw):
+def fool_line(raw):
+    state = raw.get("fool")
+    if state is None:
+        return ""
+    names = {"Wah": "哇", "Cho": "啾", "Ki": "叽"}
+    held = state.get("melodies")
+    labels = "未知" if held is None else "·".join(names.get(m, m) for m in held) or "无"
+    return (f"箭 {state.get('available_arrows', '?')}/{state.get('arrow_slots', '?')}  "
+            f"旋律 {state.get('melody_count', '?')}/3 {labels}")
+
+
+def resources(raw, brief=False):
+    if line := fool_line(raw):
+        print(line)
     for panel in raw.get("combat_panels") or []:
         if panel.get("unavailable"):
             print(panel["id"], "面板暂不可读")
@@ -54,11 +67,16 @@ def resources(raw):
         for button in panel.get("buttons", []):
             print(button["id"], button["name"], "可用" if button["ready"] else "不可用",
                   button["description"] if button["ready"] else "")
-    if (stars := (raw.get("context") or {}).get("stars")) is not None:
+    if (stars := (raw.get("context") or {}).get("stars")) is not None and (
+            not brief or stars or (raw.get("player") or {}).get("id") == "CHARACTER.REGENT"
+            or any(c.get("star_cost") or c.get("star_costs_x") for c in raw.get("hand") or [])):
         print("stars", stars)
     if (slots := raw.get("orb_capacity")) is not None and (slots or raw.get("orbs")):
-        print("orbs", slots, [(o["name"], o["passive_value"], o["evoke_value"])
-                              for o in raw.get("orbs") or []])
+        orbs = [(o["name"], o["passive_value"], o["evoke_value"]) for o in raw.get("orbs") or []]
+        if brief:
+            print("球", slots, " ".join(f"{name}{passive}/{evoke}" for name, passive, evoke in orbs))
+        else:
+            print("orbs", slots, orbs)
     for pet in raw.get("pets") or []:
         print(label(pet), pet["hp"], "/", pet["max_hp"], "block", pet["block"], powers(pet))
 
@@ -71,6 +89,8 @@ def compact(obs):
     potions = [(p.get("index"), label(p)) for p in player.get("potions") or []]
     print(frame["screen"], "floor", ctx.get("floor"), "HP", player.get("hp"),
           "gold", player.get("gold"), "potions", potions)
+    if frame["screen"] != "COMBAT" and (line := fool_line(raw)):
+        print(line)
     if frame["screen"] == "COMBAT" and "hand" in raw:
         print("turn", ctx["round"], "energy", ctx["energy"], "block", player["block"],
               "draw", raw.get("draw_pile_count"), powers(player))

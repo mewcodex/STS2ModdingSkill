@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 using MegaCrit.Sts2.Core.CardSelection;
 using MegaCrit.Sts2.Core.Combat;
+using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -172,6 +173,19 @@ internal static partial class GameStateService
             .SelectMany(g => Enumerable.Repeat(new { id = g.Key }, g.Count())).ToArray();
         raw["discard_pile"] = pcs?.DiscardPile.Cards.Select((c, i) => PublicCard(c, i)).ToArray();
         raw["exhaust_pile"] = pcs?.ExhaustPile.Cards.Select((c, i) => PublicCard(c, i)).ToArray();
+        // Read the same turn/reset state used by the cards, including during a combat choice.
+        if (frame.CombatIdentity != null && pcs != null && player.Creature.CombatState != null
+            && player.Character is MegaCrit.Sts2.Core.Models.Characters.Fool)
+        {
+            var melodies = new List<string>(3);
+            if (MelodyCmd.HasWahMelody(player)) melodies.Add(nameof(CardTag.Wah));
+            if (MelodyCmd.HasChoMelody(player)) melodies.Add(nameof(CardTag.Cho));
+            if (MelodyCmd.HasKiMelody(player)) melodies.Add(nameof(CardTag.Ki));
+            raw["fool"] = new {
+                available_arrows = pcs.AvailableArrowCount, arrow_slots = pcs.Arrows.Count,
+                melodies, melody_count = melodies.Count
+            };
+        }
         frame.raw = raw;
         if (screen is NChooseABundleSelectionScreen bundleScreen)
         {
@@ -583,6 +597,8 @@ internal static partial class GameStateService
         }
         if (targets != null)
         {
+            if (card.Owner.Character is MegaCrit.Sts2.Core.Models.Characters.Fool && card.Tags.Contains(CardTag.Shoot))
+                result["shoot"] = true;
             if (AllowsOwnerTarget(card)) result["target_type"] = "CustomSingle";
             if (HasCustomTarget(card))
             {

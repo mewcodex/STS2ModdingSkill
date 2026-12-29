@@ -1,0 +1,186 @@
+"""Offline protocol regressions. Uses no game, PID, endpoint or user saves."""
+import contextlib
+import copy
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "client"))
+import brief
+import quick
+import recap
+import step
+
+
+def option(action, **args):
+    return dict(command=dict(action=action, args=args))
+
+
+def state():
+    card = dict(id="CARD.DEFEND_SILENT", name="防御", cost=1, rarity="Basic", stats={"block": 5}, can_play=True)
+    raw = dict(context=dict(floor=42, round=1, act=3, ascension=10, energy=3,
+                            bosses=[{"id":"First"}, {"id":"Second"}]),
+               player=dict(hp=40, block=0, powers=[]), discard_pile=[], draw_pile_count=3,
+               enemies=[dict(name="敌", hp=25, block=0, intents=[dict(type="Attack", damage=18, hits=3)])],
+               hand=[dict(card, index=i) for i in range(3)])
+    return dict(control=dict(session="test", revision=1, ready=True),
+                frame=dict(screen="COMBAT", raw=raw, options=[option("end_turn")] +
+                           [option("play_card", card_index=i) for i in range(3)]))
+
+
+class Fake:
+    def __init__(self, change=None, ack="completed"):
+        self.current = state()
+        self.calls = []
+        self.change = change
+        self.ack = ack
+
+    def get(self, ready=True):
+        return copy.deepcopy(self.current)
+
+    def apply(self, obs, op):
+        self.assert_current(obs)
+        i = op["command"]["args"]["card_index"]
+        self.calls.append(i)
+        obs = self.current
+        obs["control"]["revision"] += 1
+        r = obs["frame"]["raw"]
+        r["context"]["energy"] -= 1
+        r["player"]["block"] += 5
+        r["discard_pile"].append(dict(r["hand"].pop(i), can_play=False, index=len(self.calls)-1))
+        for j, card in enumerate(r["hand"]):
+            card["index"] = j
+        obs["frame"]["options"].pop()
+        if self.change:
+            self.change(obs)
+        return self.ack
+
+    def assert_current(self, obs):
+        assert self.current == obs
+
+
+def capture(fn, *args):
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        fn(*args)
+    return buffer.getvalue()
+
+
+class ConsoleTest(unittest.TestCase):
+    def test_seq(self):
+        api = Fake()
+        capture(quick.submit, api, api.get(), step.key(api.get()), "seq 1 3 2")
+        self.assertEqual(api.calls, [0, 1, 0])
+
+    def test_stop(self):
+        for f in [lambda o: o["control"].update(session="other"),
+                  lambda o: o["frame"].update(screen="CARD_SELECTION"),
+                  lambda o: o["frame"]["raw"]["enemies"].clear(),
+                  lambda o: o["frame"]["raw"]["hand"][0].update(cost=0),
+                  lambda o: o["frame"]["raw"]["hand"].reverse(),
+                  lambda o: o["frame"]["raw"].update(draw_pile_count=2),
+                  lambda o: o["frame"]["raw"]["player"].update(hp=38),
+                  lambda o: o["control"].update(ready=False),
+                  lambda o: o["frame"]["options"].pop(), None]:
+            api = Fake(f, "completed" if f else "pending")
+            quick.submit(api, api.get(), step.key(api.get()), "seq 1 3")
+            self.assertEqual(api.calls, [0])
+
+    def test_no_auto_end_or_replay(self):
+        api = Fake()
+        cli = quick.Console(api)
+        for token in ["seq 1 end", "seq 0 1", "seq 1 1", "seq 1 2 0", "0", "seq 1 42"]:
+            with self.assertRaises(ValueError):
+                quick.submit(api, api.get(), step.key(api.get()), token)
+        capture(cli.handle, "brief")
+        api.current["control"]["revision"] += 1
+        self.assertIn("未提交", capture(cli.handle, "1"))
+        self.assertFalse(api.calls)
+
+    def test_console_one_decision_per_observation(self):
+        api = Fake()
+        cli = quick.Console(api)
+        self.assertIn("未提交", capture(cli.handle, "1"))
+        self.assertNotIn("首次", capture(cli.handle, "card h0"))
+        capture(cli.handle, "1")
+        self.assertEqual(api.calls, [0])
+        self.assertEqual(cli.stamp, step.key(api.current))
+        self.assertEqual(step.resolve(api.current, cli.stamp, "end"), option("end_turn"))
+        with self.assertRaises(ValueError):
+            quick.submit(api, api.get(), cli.stamp, "seq 1 2", hide=True)
+        self.assertEqual(api.calls, [0])
+
+    def test_public(self):
+        o = state()
+        raw = o["frame"]["raw"]
+        raw["hand"][0].update(shoot=True, affliction="AFFLICTION.BOUND", preview_stats={"damage": 89243})
+        raw["fool"] = dict(available_arrows=0, arrow_slots=1, melodies=["Wah"], melody_count=1)
+        raw["context"]["energy"] = 0
+        raw["combat_panels"] = [dict(id="a", gauges=[dict(name="剩余", value=0)], buttons=[])]
+        o["frame"]["options"].append(option("play_card", card_index=0, target_index=-1))
+        s = capture(brief.overview, step.public_view(o))
+        for text in ("First → Second", "18/3段", "无可用箭", "哇", "魂缚", "剩余 0", "→自", "仍可出"):
+            self.assertIn(text, s)
+        raw["enemies"][0].update(intent_hidden=True, current_move="secret")
+        view = step.public_view(o)
+        for query in ["full", "choices", "card h0", "power", "diagnose"]:
+            rendered = capture(brief.inspect, view, query)
+            for secret in ("89243", "secret", "Attack"):
+                self.assertNotIn(secret, rendered)
+        self.assertIn("未知", capture(brief.overview, view))
+        self.assertEqual(raw["enemies"][0]["current_move"], "secret")
+
+    def test_large_picker(self):
+        o = state()
+        o["frame"].update(screen="CARD_SELECTION",
+                          raw=dict(cards=[dict(name="同名", id=f"CARD.{i}") for i in range(72)],
+                                   selected_indices=[36], can_confirm=True),
+                          options=[option("confirm_selection")] +
+                                  [option("select_cards", indices=str(i)) for i in reversed(range(72))])
+        s = capture(brief.overview, o)
+        self.assertEqual(s.count("同名"), 72)
+        self.assertIn("c36*", s)
+        self.assertIn("c71同名", s)
+        with self.assertRaises(ValueError):
+            step.resolve(o, step.key(o), "1")
+        self.assertEqual(step.resolve(o, step.key(o), "card:71:CARD.71"), o["frame"]["options"][1])
+
+    def test_notes(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            session = root / "session.json"
+            session.write_text(json.dumps(dict(profile="a", character="T", seed="x")))
+            path = root / "manual-trajectory.jsonl"
+            line = json.dumps(dict(status="pending", screen="MAP", action={"action":"choose_option"}))
+            path.write_text(line + "\n")
+            capture(recap.annotate, "note 留药", state(), root)
+            capture(recap.annotate, "mark sl 重试", state(), root)
+            self.assertIn("L1 后", capture(recap.resume, state(), root))
+            self.assertIn("末次操作前", capture(recap.resume, None, root))
+            self.assertIn("待核实", capture(recap.report, root))
+            self.assertEqual(path.read_text(), line + "\n")
+            session.write_text(json.dumps(dict(profile="b", character="T", seed="x")))
+            self.assertNotIn("plan", recap.notes(root))
+
+    def test_native_summary(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "session.json").write_text(json.dumps(dict(character="T", seed="s", profile="p")))
+            doc = dict(seed="s", players=[dict(character="CHARACTER.T")], win=False,
+                       ascension=10, was_abandoned=False, map_point_history=[[
+                         dict(rooms=[dict(room_type="monster")], player_stats=[dict(damage_taken=0)]),
+                         dict(rooms=[dict(room_type="event"), dict(room_type="elite")],
+                              player_stats=[dict(damage_taken=0)])]])
+            (root / "result.run").write_text(json.dumps(doc))
+            self.assertIn("确认无伤 1 伤害无法单列 1", capture(recap.report, root))
+            doc["seed"] = "not-this-run"
+            (root / "result.run").write_text(json.dumps(doc))
+            with self.assertRaises(ValueError):
+                capture(recap.report, root)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -108,6 +108,10 @@ def combat_checks(view):
     if frame["screen"] != "COMBAT":
         return
     hand = raw.get("hand") or []
+    if (raw.get("fool") or {}).get("available_arrows") == 0:
+        shots = [i for i, card in enumerate(hand) if card.get("shoot")]
+        if shots:
+            yield f"无可用箭 · hand{shots} 有射击标签，出牌前核对箭源，别把射击伤害计入斩杀"
     for enemy in raw.get("enemies") or []:
         for power in enemy.get("powers") or []:
             pid = power.get("id")

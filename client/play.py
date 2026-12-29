@@ -87,6 +87,7 @@ def apply(obs, option):
         raise
     log(obs["frame"], option["command"], ack["status"], observed_at, submitted)
     time.sleep(0.08)
+    return ack["status"]
 
 
 def short(value):

@@ -6,7 +6,7 @@
 
 | 玩法 | 入口 | 存档和规则 |
 | --- | --- | --- |
-| 单人 | 根目录的 `Start-Play.ps1` 和 `client/step.py` | 独立存档，默认标准 A10、全解锁、随机新种子、少读档 |
+| 单人 | 根目录的 `Start-Play.ps1` 和 `client/quick.py` | 独立存档，默认标准 A10、全解锁、随机新种子、少读档 |
 | Steam 联机 | [联机安装与命令](coop/README.md) · [多人配合](sts2-play/references/coop.md) | 使用正常 Steam 客户端和联机存档，难度由房间决定，Agent 只操作本机席位 |
 
 两种桥接均适配 Windows 版 **v0.115.0**。单人和联机的客户端、模组与启动方式各自独立，切勿混装。
@@ -48,6 +48,10 @@ python -X utf8 -B coop/client/coop.py --pid 12345 brief
 ~~~
 
 只加载桥接和显式指定的模组，使用独立存档。端口为本机回环地址的 18276。启动日志的 `Characters` 行列出已注册的角色。特殊按钮和自定义界面可能需要额外适配。
+
+### 愚者战斗资源（单人 0.2.12）
+
+战斗时显示可用箭数与总槽数、本回合仍持有的旋律及种数。状态取自游戏的箭槽和旋律判定，清空旋律或回收箭后重新读取。手牌带射击标签且当前无箭时，单步客户端会提醒。提示不改变合法动作。自定义显示可调用 `g.fool_line(raw)`，旧版没有 `raw.fool` 时不推断为零。
 
 ### 单人战斗面板（0.2.11）
 
@@ -94,8 +98,10 @@ Sts2ModelPlayer.CombatPanels.Register("example.focus", (player, panel) =>
 
 ~~~powershell
 Set-Location client
-python -X utf8 step.py
+python -X utf8 -B quick.py --loop
 ~~~
+
+看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。按显示的菜单号选择，结束回合单独输入 `end`。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
 
 单人桥接 0.2.9 支持读取 TheTide 的公开命令堆。战斗中 `step.py` 显示每份命令的效果，选牌时以当前弹窗里的说明和下标为准。命令堆顺序与候选顺序可能不同。
 
