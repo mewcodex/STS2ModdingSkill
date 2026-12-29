@@ -61,6 +61,13 @@ internal static class GameActionService
             await WaitForNextFrameAsync();
             return new ActionResponsePayload{action=actionName,status="completed",stable=true};
         }
+        if (actionName == "rest_picker")
+        {
+            if (request.Activate?.Invoke() != true)
+                throw new ApiException(409, "invalid_action", "Rest picker has changed.");
+            await WaitForNextFrameAsync();
+            return new ActionResponsePayload { action = actionName, status = "pending", stable = false };
+        }
         if (actionName == "panel_action")
         {
             if (!GameStateService.IsLocalPlayPhase || request.Activate?.Invoke() != true)

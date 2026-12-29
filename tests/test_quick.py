@@ -70,6 +70,18 @@ def capture(fn, *args):
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_rest_picker_labels_and_disabled_actions(self):
+        v = state()
+        v["frame"].update(screen="REST_PICKER",
+            options=[option("rest_picker", label="取消", choose=False),
+                     option("rest_picker", label="甲", choose=True)],
+            raw=dict(prompt=["选择一位"], buttons=[
+                dict(label="确认", selected=False, disabled=True),
+                dict(label="乙", selected=True, disabled=False)]))
+        s = capture(brief.overview, v)
+        for token in ("选择一位", "不可用 确认", "已选 乙", "0=取消", "1=选择 甲"):
+            self.assertIn(token, s)
+
     def test_duplicate_combat_choices_in_ui_order(self):
         a = dict(id="CARD.TEST", name="选项", description="造成6点伤害。")
         b = dict(a, description="获得5点[gold]格挡[/gold]。")

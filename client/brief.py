@@ -198,6 +198,8 @@ def menu(frame, drinks=None, purchases=None):
             desc = "关闭卡牌预览"
         elif action == "panel_action":
             desc = f"{args['panel']}/{args['button']}{target(args)}"
+        elif action == "rest_picker":
+            desc = ("选择 " if args["choose"] else "") + args["label"]
         elif action == "ui_proceed_rewards" and raw.get("rewards"):
             desc = "离开并放弃余奖"
         elif action == "select_map_node":
@@ -348,6 +350,12 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
     purchases = shop_menus(frame) if dense and screen == "SHOP" and "cards" in raw else None
     plays, picks, others = menu(frame, drinks, purchases)
     print(header(frame, short, drinks, dense))
+    if screen == "REST_PICKER":
+        for line in raw.get("prompt") or []:
+            print(g.plain_text(line))
+        for button in raw.get("buttons") or []:
+            if button["selected"] or button["disabled"]:
+                print("已选" if button["selected"] else "不可用", button["label"])
     if screen == "COMBAT":
         combat(view, plays, dense, previous)
     else:

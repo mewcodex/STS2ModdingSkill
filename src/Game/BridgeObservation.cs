@@ -105,8 +105,15 @@ internal static partial class GameStateService
             frame.reason = "unsupported_multiplayer_or_replay";
             return frame;
         }
-        if (GetOpenModal() != null)
+        if (GetOpenModal() is { } modal)
         {
+            if (run.CurrentRoom?.RoomType == RoomType.RestSite && !CombatManager.Instance.IsInProgress
+                && modal is Godot.Control control && TryRestPicker(frame, control))
+            {
+                frame.raw!["context"] = new { act = run.CurrentActIndex + 1, floor = run.ActFloor,
+                    ascension = run.AscensionLevel, bosses = VisibleBosses(run) };
+                return frame;
+            }
             frame.reason = "manual_modal_required";
             return frame;
         }
