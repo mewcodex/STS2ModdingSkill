@@ -390,6 +390,33 @@ def spec_summary(spec):
     return compact(out)
 
 
+def fill_numbers(text, data):
+    """Plain scalar fields only. Never evaluate a template or substitute previews."""
+    values = data.get("stats")
+    if not isinstance(values, dict) or not values or "{" not in text:
+        return text, data
+    fields = defaultdict(list)
+    for key in values:
+        if isinstance(key, str):
+            fields[key.lower()].append(key)
+    used = set()
+
+    def fill(match):
+        keys = fields.get(match[1].lower(), [])
+        if len(keys) != 1 or type(values[keys[0]]) is not int or values[keys[0]] < 0:
+            return match[0]
+        used.add(keys[0])
+        return str(values[keys[0]])
+
+    pattern = r"(?<![\d{])\{([a-zA-Z][a-zA-Z0-9_]*)\}(?![\d}])"
+    if "}{" in text or re.search(r"\{[^{}]*\{", text) or text.count("{") != text.count("}"):
+        return text, data
+    rendered = re.sub(pattern, fill, text)
+    if not used:
+        return text, data
+    return rendered, dict(data, stats={k:v for k,v in values.items() if k not in used})
+
+
 def concise_details(data, *, text="", token=""):
     """Only takes fields already filtered for the focused card query."""
     info = dict(data)
@@ -460,6 +487,8 @@ def inspect(view, query):
             label = item(c) if token[0] not in "pr" else g.label(c)
             text = g.card_text(c)
             full = op == "detail" or not c.get("name") or not (text or data.get("runtime_specs"))
+            if not full:
+                text, data = fill_numbers(text, data)
             print(token, label, text, compact(data) if full else
                   concise_details(data, text=text, token=token))
     elif op == "resources":

@@ -72,10 +72,12 @@ class TestFollowups(unittest.TestCase):
                                     for i,d in enumerate([4,0,4])])
         view=step.public_view(obs)
         text=capture(brief.inspect,view,"card h0")
-        for key in ("目标0,2", "目标1", "4.2", '"damage":0', '"damage":6'):
+        for key in ("目标0,2", "目标1", "4.2", '"damage":0', '造成6伤害'):
             self.assertIn(key,text)
         self.assertNotIn("preview_by_target", text)
         detail=capture(brief.inspect,view,"detail h0")
+        self.assertIn("造成{Damage}伤害",detail)
+        self.assertIn('"damage":6',detail)
         self.assertIn(c["id"],detail)
         self.assertIn("preview_by_target",detail)
         obs["frame"]["raw"]["enemies"][0]["intent_hidden"]=True

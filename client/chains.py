@@ -187,13 +187,13 @@ def _same(expected, actual, reasons):
 
 
 def direct_debuffs(card, target, old, new, guard):
-    """Account only for exact, printed +Weak/+Vulnerable on a single surviving enemy."""
+    """Account for exact printed Weak, Vulnerable or Poison on a single surviving enemy."""
     if (type(target) is not int or not 0 <= target < len(old.get("enemies", []))
             or len(old["enemies"]) != len(new.get("enemies", []))
             or card.get("target_type") != "AnyEnemy" or card.get("preview_unavailable")):
         return {}
     result = {}
-    for name in ("weak", "vulnerable"):
+    for name in ("weak", "vulnerable", "poison"):
         delta = (card.get("stats") or {}).get(name + "power")
         key = f"t{target}.{name}"
         if type(delta) is not int or delta <= 0 or any(

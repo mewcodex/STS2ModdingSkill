@@ -53,6 +53,20 @@ class CompactTest(unittest.TestCase):
             self.assertIn("未提交",capture(quick.main))
         self.assertEqual(api.calls,[])
 
+    def test_fill_only_unambiguous_stats(self):
+        data = dict(stats=dict(damage=10,block=0,extra=3),preview_stats=dict(damage=14))
+        before = copy.deepcopy(data)
+        text, rest = brief.fill_numbers("造成{Damage}伤害，{Block}格挡，再打{Damage}。",data)
+        self.assertEqual(text,"造成10伤害，0格挡，再打10。")
+        self.assertEqual(rest,dict(stats=dict(extra=3),preview_stats=dict(damage=14)))
+        self.assertEqual(data,before)
+        for pattern in ("{Damage:choose(2):两次|{Damage}}","{Damage:energyIcons()}",
+                        "{{Damage}}","{Block}{Damage}","{HitCount}","2{Damage}","{Damage}7"):
+            self.assertEqual(brief.fill_numbers(pattern,data),(pattern,data))
+        for stats in (dict(damage=3,Damage=5),dict(damage=True),dict(damage=-1)):
+            sample = dict(stats=stats)
+            self.assertEqual(brief.fill_numbers("{Damage}",sample),("{Damage}",sample))
+
     def test_drinks(self):
         obs = state()
         frame = obs["frame"]

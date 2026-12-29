@@ -20,7 +20,7 @@ def debuff(kind="vulnerable", inc=2, old=0):
     s["enemies"][0]["powers"] = [power(old+inc)]
     if kind == "weak":
         s["enemies"][0]["intents"][0]["damage"] = 12
-    else:
+    elif kind == "vulnerable":
         for card, d in ((r["hand"][1],6),(s["hand"][0],9)):
             card.update(preview_by_target=[dict(enemy_index=0,stats=dict(damage=d))])
     return a,b,c
@@ -63,11 +63,22 @@ class TestNativeChain(unittest.TestCase):
                 self.assertNotIn("实际",text)
 
     def test_printed_debuff(self):
-        for kind in ("weak","vulnerable"):
+        for kind in ("weak","vulnerable","poison"):
             for old in (0,1):
                 api = Recorded(*debuff(kind,old=old))
                 self.assertEqual(run(api,"chain 1 3"),"completed")
                 self.assertEqual(len(api.calls),2)
+
+    def test_poison_checks_exact_visible_increment(self):
+        for update in (dict(amount=4),dict(visible_amount=3),dict(id="POWER.MOD_POISON_POWER")):
+            a,b,c=debuff("poison",inc=3,old=2)
+            b["frame"]["raw"]["enemies"][0]["powers"][0].update(update)
+            api=Recorded(a,b,c)
+            run(api,"chain 1 3")
+            self.assertEqual(len(api.calls),1)
+        api=Recorded(*debuff("poison",inc=3,old=2))
+        run(api,"chain 1 3?t0.Poison=3")
+        self.assertEqual(len(api.calls),1)
 
     def test_guards_override(self):
         for cmd in ("chain 1 3?t0.Vulnerable=1", "chain 1 3?e=0", "chain 1 3?t0=10"):
