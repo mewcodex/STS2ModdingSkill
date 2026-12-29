@@ -7,7 +7,7 @@ import chains
 import recap
 import step
 
-HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles
+HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles / event 事件正文
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID

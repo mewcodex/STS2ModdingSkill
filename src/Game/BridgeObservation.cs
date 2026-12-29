@@ -510,6 +510,8 @@ internal static partial class GameStateService
             var evt = BuildEventPayload(screen)!;
             raw["decision"] = "event_choice";
             raw["event_name"] = evt.event_id;
+            if (!string.IsNullOrWhiteSpace(evt.description))
+                raw["event_text"] = evt.description;
             raw["options"] = evt.options;
             foreach (var o in evt.options.Where(o => !o.is_locked))
                 if (!(o.text_key.Contains("TEZCATARA", StringComparison.OrdinalIgnoreCase)

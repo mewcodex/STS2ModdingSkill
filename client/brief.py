@@ -377,6 +377,10 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                 print("标记", marks)
         elif raw.get("options"):
             print(raw.get("event_name") or screen)
+            if raw.get("event_text") and any(not v.get("description") and not v.get("is_proceed")
+                                             for v in raw["options"]):
+                body = g.plain_text(raw["event_text"])
+                print(body if len(body) <= 240 else body[:240] + "… 用 event 读全文")
             for v in raw["options"]:
                 locked = v.get("is_locked") or v.get("is_enabled") is False
                 print(v.get("index"), v.get("title"), g.card_text(v),
@@ -576,6 +580,8 @@ def inspect(view, query):
                 data.pop("enchantment", None)  # Already included with its amount in the label.
             print(token, label, text, compact(data) if full else
                   concise_details(data, text=text, token=token))
+    elif op == "event":
+        print(g.plain_text(r.get("event_text") or "") or "当前无事件正文")
     elif op == "resources":
         print(compact({key: r[key] for key in chains.RESOURCES if key in r}))
     elif op == "power":

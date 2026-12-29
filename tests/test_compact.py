@@ -348,6 +348,21 @@ class CompactTest(unittest.TestCase):
             extra["command"]["args"] = dict({"alternative_index":1,"label":"重掷"}, **bad)
             self.assertIsNone(brief.reward_choices(frame))
 
+    def test_current_event_text(self):
+        obs = state()
+        raw = dict(decision="event_choice", event_name="TALK", event_text="[gold]正文[/gold]"+"字"*260+"末尾",
+                   options=[dict(index=0,title="继续",description="")])
+        obs["frame"].update(screen="EVENT",raw=raw,options=[option("choose_option",option_index=0)])
+        text = capture(brief.overview,obs)
+        self.assertIn("正文",text)
+        self.assertIn("event 读全文",text)
+        self.assertNotIn("末尾",text)
+        self.assertIn("末尾",capture(brief.inspect,obs,"event"))
+        raw["options"][0].update(description="明确选项")
+        self.assertNotIn("正文",capture(brief.overview,obs))
+        raw.pop("event_text")
+        self.assertIn("无事件正文",capture(brief.inspect,obs,"event"))
+
     def test_public_intents_and_hp(self):
         o = state()
         e = o["frame"]["raw"]["enemies"][0]

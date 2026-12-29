@@ -1971,12 +1971,14 @@ internal static class GameActionService
         // old page before dispatch, otherwise we wait for a second transition.
         var previousEventId = eventModel.Id?.Entry;
         var previousSignature = BuildEventOptionSignature(eventModel);
-        var previousCount = options.Count;
+        var previousOptions = options.Cast<object>().ToArray();
+        var previousDescription = eventModel.Description;
         RunManager.Instance.EventSynchronizer.ChooseLocalOption(request.option_index.Value);
         var stableOption = await WaitForEventOptionTransitionAsync(
             previousEventId,
             previousSignature,
-            previousCount,
+            previousOptions,
+            previousDescription,
             TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload
@@ -2011,12 +2013,13 @@ internal static class GameActionService
 
     /// <summary>
     /// Waits for event state to change after choosing an option.
-    /// Detects: screen change, IsFinished change, or options count change.
+    /// Consecutive pages may have the same visible Continue button.
     /// </summary>
     private static async Task<bool> WaitForEventOptionTransitionAsync(
         string? previousEventId,
         string previousOptionSignature,
-        int previousOptionCount,
+        object[] previousOptions,
+        object? previousDescription,
         TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
@@ -2048,7 +2051,10 @@ internal static class GameActionService
                 return true;
             }
 
-            if (currentEventModel.CurrentOptions.Count != previousOptionCount)
+            var currentOptions = currentEventModel.CurrentOptions;
+            if (!ReferenceEquals(currentEventModel.Description, previousDescription)
+                || currentOptions.Count != previousOptions.Length
+                || currentOptions.Where((option, i) => !ReferenceEquals(option, previousOptions[i])).Any())
             {
                 return true;
             }
@@ -4006,7 +4012,10 @@ internal static class GameActionService
 
     private static string BuildEventOptionSignature(EventModel eventModel)
     {
-        return string.Join(
+        string? text;
+        try { text = eventModel.Description?.GetFormattedText(); }
+        catch { text = null; } // Missing localization must not prevent a choice.
+        return text + "\n" + string.Join(
             "|",
             eventModel.CurrentOptions.Select(option =>
                 $"{option.TextKey}:{option.IsLocked}:{option.IsProceed}:{option.Title?.GetFormattedText()}:{option.Description?.GetFormattedText()}"));
