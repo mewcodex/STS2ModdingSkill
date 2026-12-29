@@ -10,6 +10,7 @@ import step
 HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
+准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前仅指本回合该单位的状态列表不变。brief 展开
 连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/stars/t0/s0（费用/盾/血/星星/敌0血/敌0盾）
@@ -145,7 +146,7 @@ class Console:
         self.previous = None
         status = None
         action = (command.isdecimal() or command == "end" or
-                  command.startswith(("seq ", "chain ", "card:")))
+                  command.startswith(("seq ", "chain ", "card:", "play:")))
         if action:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None

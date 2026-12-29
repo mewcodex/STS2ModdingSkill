@@ -61,6 +61,28 @@ def resolve(obs, stamp, token):
     options = obs["frame"]["options"]
     if token == "end":
         matches = [op for op in options if op["command"]["action"] == "end_turn"]
+    elif token.startswith("play:"):
+        parts = token.split(":", 3)
+        frame = obs["frame"]
+        raw = frame.get("raw") or {}
+        hand = raw.get("hand") or []
+        if (len(parts) != 4 or frame["screen"] != "COMBAT" or
+                not parts[1].isdecimal() or int(parts[1]) >= len(hand)):
+            raise ValueError("用 play:手牌槽:目标:牌名，目标填敌人编号、自或 -")
+        index, target, name = int(parts[1]), parts[2], parts[3]
+        card = hand[index]
+        if (card.get("index", index) != index or not name or name not in (card.get("name"), card.get("id"))
+                or card.get("can_play") is False):
+            raise ValueError("手牌槽、牌名或可用性不符，未提交")
+        args = {"card_index":index}
+        if target == "自":
+            args["target_index"] = -1
+        elif target.isdecimal() and int(target) < len(raw.get("enemies") or []):
+            args["target_index"] = int(target)
+        elif target != "-":
+            raise ValueError("目标无效，未提交")
+        matches = [op for op in options if op["command"]["action"] == "play_card"
+                   and op["command"].get("args") == args]
     elif token.startswith("card:"):
         _, index, name = token.split(":", 2)
         cards = (obs["frame"].get("raw") or {}).get("cards") or []

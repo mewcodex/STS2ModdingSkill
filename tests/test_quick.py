@@ -150,6 +150,28 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("手牌或预览", capture(cli.handle, "1"))
         self.assertFalse(api.calls)
 
+    def test_named_play_never_treats_hand_slot_as_menu(self):
+        api = Fake()
+        f = api.current["frame"]
+        f["raw"]["hand"][0].update(id="CARD.BLADE", name="君王之剑")
+        strike = option("play_card", card_index=0, target_index=0)
+        f["options"].append(strike)
+        stamp = step.key(api.current)
+        for bad in ("play:1:0:君王之剑", "play:0:1:君王之剑", "play:0:自:君王之剑",
+                    "play:0:0:打击", "play:0:0:君王之剑+", "play:0:0:", "play:0::君王之剑"):
+            with self.assertRaises(ValueError):
+                step.resolve(api.current, stamp, bad)
+        self.assertEqual(step.resolve(api.current, stamp, "play:0:0:CARD.BLADE"), strike)
+        self.assertEqual(step.resolve(api.current, stamp, "play:2:-:防御"), f["options"][3])
+        f["options"].append(option("play_card", card_index=0, target_index=-1))
+        with self.assertRaises(ValueError):
+            step.resolve(api.current, stamp, "play:0:0:君王之剑")
+        self.assertEqual(step.resolve(api.current, step.key(api.current), "play:0:自:君王之剑"), f["options"][-1])
+        cli = quick.Console(api)
+        capture(cli.handle, "brief")
+        capture(cli.handle, "play:0:0:君王之剑")
+        self.assertEqual(api.calls, [0])
+
     def test_console_one_decision_per_observation(self):
         api = Fake()
         cli = quick.Console(api)
