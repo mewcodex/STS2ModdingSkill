@@ -35,10 +35,10 @@ internal sealed class BridgeFrame
     [JsonIgnore] public List<object> Identities { get; } = new();
 
     public void Add(string semantic, string native, object? args = null,
-        int? option = null, int? card = null, int? target = null)
+        int? option = null, int? card = null, int? target = null, Func<bool>? activate = null)
     {
         options.Add(new($"choice-{options.Count}", new { cmd = "action", action = semantic, args = args ?? new { } },
-            new ActionRequest { action = native, option_index = option, card_index = card, target_index = target }));
+            new ActionRequest { action = native, option_index = option, card_index = card, target_index = target, Activate = activate }));
     }
 }
 
@@ -337,6 +337,7 @@ internal static partial class GameStateService
                 else if (!PotionRequiresTarget(combat, potion))
                     frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
             }
+            Sts2ModelPlayer.CombatPanels.Capture(frame, player, enemies);
             frame.Add("end_turn", "end_turn");
         }
         else if (CanChooseRewardCard(screen) || screen is NCardRewardSelectionScreen)
@@ -402,23 +403,27 @@ internal static partial class GameStateService
         }
         else if (GetMerchantInventoryScreen(screen)?.IsOpen == true)
         {
-            var shop = BuildShopPayload(screen)!;
+            var shop = BuildShopPayload(screen, includeCards: false)!;
             raw["decision"] = "shop";
-            var entries = GetMerchantCardEntries(screen).ToList();
-            raw["cards"] = shop.cards.Select(c => {
-                var card = entries[c.index].CreationResult?.Card;
-                var row = card != null ? PublicCard(card, c.index) : new Dictionary<string, object?> { ["id"] = c.card_id, ["index"] = c.index };
+            // Read each public card once. The old intermediate shop descriptor
+            // formatted its unbound Description and then discarded the result.
+            var entries = GetMerchantCardEntries(screen);
+            raw["cards"] = entries.Select((entry, index) => {
+                var card = entry.CreationResult?.Card;
+                var row = card != null ? PublicCard(card, index)
+                    : new Dictionary<string, object?> { ["id"] = string.Empty, ["index"] = index };
                 row["card_cost"] = row.GetValueOrDefault("cost");
-                row["cost"] = c.price;
-                row["is_stocked"] = c.is_stocked;
-                row["on_sale"] = c.on_sale;
+                row["cost"] = entry.IsStocked ? entry.Cost : 0;
+                row["is_stocked"] = entry.IsStocked;
+                row["on_sale"] = entry.IsOnSale;
                 return row;
             }).ToArray();
             raw["relics"] = shop.relics.Select(r => new { index = r.index, id = "RELIC." + r.relic_id, cost = r.price, is_stocked = r.is_stocked }).ToArray();
             raw["potions"] = shop.potions.Select(p => new { index = p.index, id = "POTION." + p.potion_id, cost = p.price, is_stocked = p.is_stocked }).ToArray();
             raw["card_removal_cost"] = shop.card_removal?.available == true && !shop.card_removal.used ? (int?)shop.card_removal.price : null;
-            foreach (var c in shop.cards.Where(c => c.is_stocked && c.enough_gold))
-                frame.Add("buy_card", "buy_card", new { card_index = c.index }, option: c.index);
+            for (int i = 0; i < entries.Count; i++)
+                if (entries[i].IsStocked && entries[i].EnoughGold)
+                    frame.Add("buy_card", "buy_card", new { card_index = i }, option: i);
             foreach (var r in shop.relics.Where(r => r.is_stocked && r.enough_gold))
                 frame.Add("buy_relic", "buy_relic", new { relic_index = r.index }, option: r.index);
             if (player.PotionSlots.Any(p => p == null))
@@ -578,6 +583,7 @@ internal static partial class GameStateService
         }
         if (targets != null)
         {
+            if (AllowsOwnerTarget(card)) result["target_type"] = "CustomSingle";
             if (HasCustomTarget(card))
             {
                 result["target_type"] = "CustomSingle";

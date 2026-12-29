@@ -49,6 +49,45 @@ python -X utf8 -B coop/client/coop.py --pid 12345 brief
 
 只加载桥接和显式指定的模组，使用独立存档。端口为本机回环地址的 18276。启动日志的 `Characters` 行列出已注册的角色。特殊按钮和自定义界面可能需要额外适配。
 
+### 单人战斗面板（0.2.11）
+
+手牌即使标为「任意敌人」，模组也可能通过游戏的 `IsValidTarget` 允许选择自己。桥接在观察和提交时都检查目标，以当前菜单为准。单人出牌和面板动作中，`target_index=-1` 表示自己，非负编号指本帧可见的存活敌人。没有目标参数的按钮直接按一次，再等下一帧或选牌弹窗。
+
+`raw.combat_panels` 显示适配器提供的公开资源条和按钮。已解锁但不可用的按钮仍显示，只有可执行的选项才进入 `panel_action` 菜单。零费时也检查这些选项。内置 No.7 适配器会在该模组加载后读取它的状态，并通过模组自己的行动队列使用美德。未加载时没有额外依赖。部分自定义动作无法写入游戏内置回放，复盘请保留手选轨迹。
+
+其他模组可以在初始化时注册自己的读取函数。参见[面板接口](src/Game/CombatPanels.cs)和[可选适配器](src/Game/No7Panel.cs)。下例中 `FindVisiblePanel` 和 `ui` 的成员由接入者按自己的模组实现。编译引用单人桥接程序集即可调用注册方法。
+
+~~~csharp
+Sts2ModelPlayer.CombatPanels.Register("example.focus", (player, panel) =>
+{
+    var ui = FindVisiblePanel(player);
+    if (ui == null) return;
+    panel.Gauge("focus", "专注", ui.Current, ui.Maximum);
+    if (ui.Unlocked)
+        panel.Button("draw", "抽牌", ui.Description, ui.CanDraw, () => ui.TryDraw());
+    if (ui.AimUnlocked)
+        panel.TargetButton("aim", "瞄准", ui.AimDescription, ui.CanAim,
+            unit => ui.IsValidTarget(unit), unit => ui.TryAim(unit));
+});
+~~~
+
+读取函数在游戏线程反复运行，仅读取可见状态，不修改资源或调用随机效果。面板 ID 全局唯一，元素 ID 在面板内唯一。激活动作返回原生入口是否接受请求。桥接按当前选项和版本校验，接受后返回 `pending`，重新观察确认结果，不自动重发。自定义拖拽、多选和队友目标仍需接入相应原生选择界面。
+
+### 无窗口图集精简（单人 0.2.11，可选）
+
+默认保留原图。仅在不读取像素的文字局使用。窗口、截图、录屏或模组依赖图像像素时不启用。续局也要显式带上开关。
+
+~~~powershell
+./Start-Play.ps1 -Character CHARACTER_ID -ModDir @('./addons/dependency','./addons/character') -Headless -LiteAtlases
+./Start-Play.ps1 -ContinueIsolated -Headless -LiteAtlases
+~~~
+
+启动时扫描独立实例的模组目录中受支持的 Godot PCK v3 索引。检查 `atlas`、`atlases`、`spritesheet`、`spritesheets`、`animations` 目录下的 PNG 导入记录，按实际挂载的 CTEX 头读取逻辑宽高。对至少 4,194,304 像素的合格纹理缓存透明占位图，保留逻辑尺寸。仅影响当前进程，不写入原包和存档。重复路径、无法核对、已加载的资源跳过。资源包组织方式不同，覆盖率也会不同。
+
+在本次 `client/trial.log` 中查 `[LiteAtlases] cached X/Y sheets`。X 是实际缓存数，Y 是通过尺寸和导入检查的候选数。0/0 表示未命中。即使全部命中也仅覆盖符合条件的图集。
+
+0.2.10 也调整了单人商店观测，直接从在售卡牌生成公开信息，省去对未填入动态变量的文本模板的重复格式化。购买下标、商店价格及卡牌费用分开保留。
+
 ## 单人操作和结束
 
 保留启动终端。等 `client/trial.log` 出现 `Started ascension=10` 后，在包根目录另开终端。

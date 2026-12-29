@@ -1465,6 +1465,17 @@ internal static partial class GameStateService
         return null;
     });
 
+    // Some mods extend IsValidTarget while retaining the vanilla AnyEnemy enum.
+    internal static bool AllowsOwnerTarget(CardModel card) =>
+        card.TargetType == TargetType.AnyEnemy && AllowsEnemySlot(card, card.Owner.Creature);
+
+    internal static bool AllowsEnemySlot(CardModel card, Creature? target)
+    {
+        if (target is not { IsAlive: true }) return false;
+        try { return card.IsValidTarget(target); }
+        catch { return false; }
+    }
+
     internal static bool HasCustomTarget(CardModel card)
     {
         var type = card.TargetType;
@@ -3157,7 +3168,7 @@ internal static partial class GameStateService
         }
     }
 
-    private static ShopPayload? BuildShopPayload(IScreenContext? currentScreen)
+    private static ShopPayload? BuildShopPayload(IScreenContext? currentScreen, bool includeCards = true)
     {
         var merchantRoom = GetMerchantRoom(currentScreen);
         var inventoryScreen = GetMerchantInventoryScreen(currentScreen);
@@ -3182,7 +3193,7 @@ internal static partial class GameStateService
             };
         }
 
-        var cards = inventory.CharacterCardEntries
+        var cards = !includeCards ? Array.Empty<ShopCardPayload>() : inventory.CharacterCardEntries
             .Select((entry, index) => BuildShopCardPayload(entry, index, "character"))
             .Concat(inventory.ColorlessCardEntries.Select((entry, index) =>
                 BuildShopCardPayload(entry, inventory.CharacterCardEntries.Count + index, "colorless")))
@@ -3907,7 +3918,7 @@ internal static partial class GameStateService
     {
         return card.TargetType switch
         {
-            TargetType.AnyEnemy => "enemies",
+            TargetType.AnyEnemy => AllowsOwnerTarget(card) ? "enemies_or_self" : "enemies",
             TargetType.AnyAlly => "players",
             _ when HasCustomTarget(card) => "enemies_or_self",
             _ => null
@@ -3933,7 +3944,9 @@ internal static partial class GameStateService
                             && AllowsCustomTarget(card, t)).ToArray();
         return card.TargetType switch
         {
-            TargetType.AnyEnemy => GetTargetableEnemyIndices(combatState),
+            TargetType.AnyEnemy => GetTargetableEnemyIndices(combatState).Prepend(-1)
+                .Where(i => i == -1 ? AllowsOwnerTarget(card)
+                    : AllowsEnemySlot(card, ResolveEnemyTarget(combatState, i))).ToArray(),
             TargetType.AnyAlly => GetTargetablePlayerIndices(combatState, card.Owner, allowSelf: false),
             _ => Array.Empty<int>()
         };
@@ -3971,7 +3984,9 @@ internal static partial class GameStateService
             star_costs_x = card?.HasStarCostX ?? false,
             energy_cost = card?.EnergyCost.GetWithModifiers(CostModifiers.All) ?? 0,
             star_cost = card != null ? Math.Max(0, card.GetStarCostWithModifiers()) : 0,
-            rules_text = GetCardRulesText(card),
+            rules_text = card == null ? string.Empty : NormalizeCardRulesText(
+                SafeReadString(() => card.GetDescriptionForPile(PileType.None),
+                    SafeReadString(() => card.Description.GetRawText()))),
             price = entry.IsStocked ? entry.Cost : 0,
             on_sale = entry.IsOnSale,
             is_stocked = entry.IsStocked,

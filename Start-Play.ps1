@@ -1,6 +1,7 @@
 #requires -Version 7.4
-param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly)
+param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly,[switch]$LiteAtlases)
 $ErrorActionPreference='Stop'
+if ($LiteAtlases -and !$Headless) { throw '-LiteAtlases requires -Headless.' }
 if(!$GameDir){
     $steam=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
     if($steam){
@@ -90,6 +91,7 @@ $argsForGame = @('--force-steam','off','--log-file',('"{0}"' -f $log),'--renderi
 if ($ContinueIsolated) { $argsForGame += '--agent-a10-resume' }
 else { $argsForGame += @('--agent-a10',"--fullrun-seed=$seed") }
 if ($Headless) { $argsForGame += @('--headless','--time-scale','4') }
+if ($LiteAtlases) { $argsForGame += '--agent-lite-atlases' }
 $stop = Join-Path $client 'stop-test'
 $started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment @{ STS2_PLAY_CHARACTER=$Character; STS2_MODEL_PLAYER_PORT='18276'; STS2_MODEL_PLAYER_MIN_INTERVAL_MS='0' } -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
 try {

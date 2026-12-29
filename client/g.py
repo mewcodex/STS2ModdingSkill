@@ -45,6 +45,15 @@ def card_cost(card):
 
 
 def resources(raw):
+    for panel in raw.get("combat_panels") or []:
+        if panel.get("unavailable"):
+            print(panel["id"], "面板暂不可读")
+        for gauge in panel.get("gauges", []):
+            maximum = gauge.get("maximum")
+            print(gauge["name"], str(gauge["value"]) + (f"/{maximum}" if maximum is not None else ""))
+        for button in panel.get("buttons", []):
+            print(button["id"], button["name"], "可用" if button["ready"] else "不可用",
+                  button["description"] if button["ready"] else "")
     if (stars := (raw.get("context") or {}).get("stars")) is not None:
         print("stars", stars)
     if (slots := raw.get("orb_capacity")) is not None and (slots or raw.get("orbs")):

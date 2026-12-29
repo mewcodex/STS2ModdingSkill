@@ -14,7 +14,11 @@ public static class ModEntry
         GameThread.Initialize();
         string[] args = Godot.OS.GetCmdlineArgs();
         if (args.Contains("--agent-a10") || args.Contains("--agent-a10-resume"))
+        {
+            if (args.Contains("--agent-lite-atlases"))
+                HeadlessAtlases.Schedule((Godot.SceneTree)Godot.Engine.GetMainLoop());
             StartA10(args.Contains("--agent-a10-resume"));
+        }
         _server = new ModelBridgeServer();
         _server.Start();
         AppDomain.CurrentDomain.ProcessExit += (_, _) => _server?.Dispose();

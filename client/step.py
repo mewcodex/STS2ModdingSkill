@@ -140,11 +140,17 @@ def combat_checks(view):
         yield "凋萎 · 手牌面值 " + "、".join(withers) + "，核对回合末效果"
     if (raw.get("context") or {}).get("energy") == 0:
         slots = set()
+        buttons = set()
         for opt in frame.get("options") or []:
             cmd = opt.get("command") or {}
             i = (cmd.get("args") or {}).get("card_index")
             if cmd.get("action") == "play_card" and isinstance(i, int) and 0 <= i < len(hand):
                 slots.add(i)
+            elif cmd.get("action") == "panel_action":
+                args = cmd.get("args") or {}
+                buttons.add(f"{args.get('panel')}/{args.get('button')}")
+        if buttons:
+            yield "能量为 0，仍有面板动作 · " + "、".join(sorted(buttons))
         if slots:
             yield f"能量为 0，仍可出 hand{sorted(slots)} · 核对代价再决定是否停手"
 
@@ -189,7 +195,11 @@ def labels(frame):
                 extra.append(f"{reward['reward_type']} {reward['description']}")
         if action == "ui_proceed_rewards" and raw.get("rewards"):
             extra.append("离开，放弃剩余奖励")
-        if action == "play_card":
+        if action == "panel_action":
+            for panel in raw.get("combat_panels") or []:
+                if panel["id"] == args["panel"]:
+                    extra.extend(b["name"] for b in panel.get("buttons", []) if b["id"] == args["button"])
+        if action in ("play_card", "panel_action"):
             if args.get("target_index") == -1:
                 extra.append("目标为自己")
             for arg, zone in [("card_index","hand"),("target_index","enemies")]:

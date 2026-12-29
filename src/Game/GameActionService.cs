@@ -60,6 +60,14 @@ internal static class GameActionService
             await WaitForNextFrameAsync();
             return new ActionResponsePayload{action=actionName,status="completed",stable=true};
         }
+        if (actionName == "panel_action")
+        {
+            if (!GameStateService.IsLocalPlayPhase || request.Activate?.Invoke() != true)
+                throw new ApiException(409, "invalid_action", "Panel action is no longer available.");
+            await WaitForNextFrameAsync();
+            // Queue admission doesn't imply that a choice popup has resolved.
+            return new ActionResponsePayload { action = actionName, status = "pending", stable = false };
+        }
         return await (actionName switch
         {
             "end_turn" => ExecuteEndTurnAsync(),
@@ -626,10 +634,12 @@ internal static class GameActionService
 
         if (card.TargetType == TargetType.AnyEnemy)
         {
+            if (request.target_index == -1 && GameStateService.AllowsOwnerTarget(card))
+                return card.Owner.Creature;
             var enemy = GameStateService.ResolveEnemyTarget(combatState, request.target_index.Value);
-            if (enemy == null)
+            if (enemy == null || !GameStateService.AllowsEnemySlot(card, enemy))
             {
-                throw new ApiException(409, "invalid_target", "target_index is out of range for combat.enemies[].", new
+                throw new ApiException(409, "invalid_target", "Enemy or owner target is no longer valid.", new
                 {
                     action = "play_card",
                     card_id = card.Id.Entry,
@@ -4070,6 +4080,7 @@ internal static class GameActionService
 
 internal sealed class ActionRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore] internal Func<bool>? Activate { get; init; }
     public string? action { get; init; }
 
     public int? card_index { get; init; }
