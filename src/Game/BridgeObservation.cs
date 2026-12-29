@@ -145,8 +145,8 @@ internal static partial class GameStateService
             return frame;
         }
         var pcs = player.PlayerCombatState;
-        if (frame.CombatIdentity != null)
-            frame.CounterFlashing = player.Relics.Any(CounterFlashing);
+        // Some counters flash on entering rewards, after combat has ended.
+        frame.CounterFlashing = player.Relics.Any(CounterFlashing);
         var enemies = combat?.Enemies.Where(e => e.IsAlive).ToList() ?? new List<Creature>();
         var bosses = VisibleBosses(run);
         var onMap = CanChooseMapNode(screen, run);

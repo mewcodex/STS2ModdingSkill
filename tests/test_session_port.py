@@ -42,7 +42,7 @@ class SessionPortTest(unittest.TestCase):
                         def observe(path):
                             calls.append(path)
                             return dict(control=dict(ready=True, counter_flashing=len(calls) <= duration),
-                                        frame=dict(screen="COMBAT"))
+                                        frame=dict(screen="REWARD" if duration == 2 else "COMBAT"))
                         with patch.dict(ns["get"].__globals__, request=observe, _remember_ready=lambda obs: None), \
                                 patch("time.sleep"):
                             ns["get"](ready=ready)
