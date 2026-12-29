@@ -104,7 +104,8 @@ def report(root, detail=False):
     data = notes(root)
     describe_marks(data)
     uses, status = Counter(), Counter()
-    total = bad_clock = pending_plays = 0
+    total = bad_clock = 0
+    pending_plays = {}
     for row in records(root):
         total += 1
         t = [row.get(k) for k in ("observed_at", "time", "ack_at")]
@@ -113,17 +114,21 @@ def report(root, detail=False):
         status[state if state in ("completed", "pending") else "other"] += 1
         cmd = row.get("action") or {}
         if cmd.get("action") == "play_card":
-            if state != "completed":
-                pending_plays += 1
-                continue
             cards = (row.get("raw") or {}).get("hand") or []
             i = (cmd.get("args") or {}).get("card_index")
             c = cards[i] if type(i) is int and 0 <= i < len(cards) else {}
             name = c.get("name") or c.get("id") or "?"
-            uses[name + ("+" if c.get("upgraded") and not re.search(r"\+\d*$", name) else "")] += 1
+            name += "+" if c.get("upgraded") and not re.search(r"\+\d*$", name) else ""
+            if state == "completed":
+                uses[name] += 1
+            else:
+                pending_plays.setdefault(name, []).append(f"L{total}")
     print("轨迹", total, dict(status), "计时异常", bad_clock)
-    print("完成的手选出牌（含重打）", sum(uses.values()), "另有待核实", pending_plays,
+    print("完成的手选出牌（含重打）", sum(uses.values()), "另有待核实", sum(map(len, pending_plays.values())),
           " ".join(f"{name}×{n}" for name, n in uses.most_common(None if detail else 8)))
+    if detail:
+        for name, lines in pending_plays.items():
+            print("待核实", name, " ".join(lines))
     doc = load(root / "result.run")
     if not doc:
         print("无 result.run，胜负未核实")

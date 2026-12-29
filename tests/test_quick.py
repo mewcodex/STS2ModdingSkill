@@ -251,6 +251,11 @@ class ConsoleTest(unittest.TestCase):
             self.assertIn("末次操作前", capture(recap.resume, None, root))
             self.assertIn("待核实", capture(recap.report, root))
             self.assertEqual(path.read_text(), line + "\n")
+            play = dict(status="pending", raw=dict(hand=[dict(name="挥砍", upgraded=True)]),
+                        action=dict(action="play_card", args=dict(card_index=0)))
+            path.write_text(line + "\n" + (json.dumps(play) + "\n") * 2)
+            self.assertIn("待核实 挥砍+ L2 L3", capture(recap.report, root, True))
+            self.assertIn("含重打） 0 另有待核实 2", capture(recap.report, root))
             session.write_text(json.dumps(dict(profile="b", character="T", seed="x")))
             self.assertNotIn("plan", recap.notes(root))
 

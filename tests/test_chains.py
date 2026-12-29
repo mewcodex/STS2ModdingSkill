@@ -81,6 +81,43 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_new_buffs_are_simultaneous_but_existing_order_is_checked(self):
+        a,b,c = combat()
+        old = [dict(id="POWER.THORNS_POWER", amount=1), dict(id="POWER.DEXTERITY_POWER", amount=2)]
+        new = [dict(id="POWER.STRENGTH_POWER", amount=3), dict(id="POWER.BLOCK_NEXT_TURN_POWER", amount=4)]
+        a["frame"]["raw"]["player"]["powers"] = old
+        for icons, count in [(old + new, 2), (old + new[::-1], 2),
+                             (old[::-1] + new, 1), (new + old, 1),
+                             (old + new + new[:1], 1), (old + new[:1], 1)]:
+            b["frame"]["raw"]["player"]["powers"] = icons
+            api = Recorded(a,b,c)
+            reason = run(api, "chain 1 3?p.BlockNextTurn=4,p.Strength=3")
+            self.assertEqual(len(api.calls), count, reason)
+
+    def test_group_skill_before_single_target(self):
+        for kind, instance, stats, allowed in (
+            ("Skill", 102, {}, True), ("Attack", 102, {}, False),
+            ("Skill", 101, {}, False), ("Skill", 102, {"damage": 2}, False),
+        ):
+            a,b,c = combat()
+            a["frame"]["options"][1] = option("play_card", card_index=0)
+            for frame in (a,b):
+                r = frame["frame"]["raw"]
+                enemy = r["enemies"][0]
+                enemy.update(instance_id=101, hp=25)
+                r["enemies"].append(dict(enemy, instance_id=instance))
+                first = r["hand"][0] if frame is a else r["discard_pile"][0]
+                first.update(type=kind, target_type="AllEnemies", stats=stats)
+                if frame is a:
+                    first["preview_stats"] = {}
+                frame["frame"]["options"][-1 if frame is a else 0] = option(
+                    "play_card", card_index=2 if frame is a else 1, target_index=1)
+            api = Recorded(a,b,c)
+            reason = run(api, "chain 1 3")
+            self.assertEqual(len(api.calls), 2 if allowed else 1, reason)
+            if not allowed:
+                self.assertIn("群攻", reason)
+
     def test_whole_decimal_preview_and_player_drift(self):
         for value in (5.0, 5.25, float("inf"), True, "5"):
             a, b, c = combat()
@@ -94,7 +131,9 @@ class Combat(unittest.TestCase):
             a["frame"]["raw"]["hand"][0]["preview_stats"]["block"] = value
             b["frame"]["raw"]["player"]["block"] = 3
             api = Recorded(a,b,c)
-            run(api, "chain 1 3" + guard)
+            message = run(api, "chain 1 3" + guard)
+            if value == 3.75 and not guard:
+                self.assertIn("盾预览3.75", message)
             self.assertEqual(len(api.calls), calls)
         a,b,c = combat()
         b["frame"]["raw"]["player"]["relics"] = [dict(id="RELIC.TEST")]
@@ -114,6 +153,7 @@ class Combat(unittest.TestCase):
         reason = run(api, "chain 1 3?t0.Slow=20")
         self.assertIn("自身（盾预计19实际10）", reason)
         self.assertIn("敌人（t0 SHRINK实际2）", reason)
+        self.assertIn("t0.Slow 层数不符", run(Recorded(a,b,c), "chain 1 3?t0.Slow=1"))
         self.assertEqual(len(api.calls),1)
 
     def test_single_orb_into_free_slot(self):

@@ -339,10 +339,13 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         r["player"]["hp"] = guard["hp"]
     # Explicit public power guards can account for e.g. Bash changing the next preview.
     buffs = [key for key in guard if "." in key]
+    added = {}
     for key in buffs:
         try:
             power = power_condition(actual, key, guard[key])
-        except ValueError:
+        except ValueError as exc:
+            if reasons is not None:
+                reasons.append(str(exc))
             return False
         owner = key.split(".")[0]
         if owner != "p" and int(owner[1:]) >= len(r["enemies"]):
@@ -356,7 +359,21 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
             powers.remove(old[0])
             continue
         idx = next((i for i, p in enumerate(powers) if p["id"] == power["id"]), len(powers))
+        if idx == len(powers):
+            added.setdefault(owner, set()).add(power["id"])
         powers[idx : idx + 1] = [power]
+    # Guards are simultaneous. Match only the newly appended, explicitly
+    # checked icons in display order. Never reorder pre-existing statuses.
+    for owner, ids in added.items():
+        if len(ids) < 2:
+            continue
+        expected = r["player"] if owner == "p" else r["enemies"][int(owner[1:])]
+        observed = actual["player"] if owner == "p" else actual["enemies"][int(owner[1:])]
+        suffix = observed["powers"][-len(ids):]
+        powers = expected["powers"]
+        if ({p["id"] for p in suffix} == ids
+                and {p["id"] for p in powers[-len(ids):]} == ids):
+            powers[-len(ids):] = suffix
     stats = card.get("stats") or {}
     if not basic:
         stats = card.get("preview_stats") or stats
@@ -404,6 +421,8 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         # final block total can replace it, still checked against the real frame.
         r["player"]["block"] = guard["b"]
     elif not whole_preview(block):
+        if reasons is not None and type(block) is float and 0 <= block < 2**53:
+            reasons.append(f"盾预览{block:g}，可用 b 检查总盾")
         return False
     else:
         r["player"]["block"] = guard.get("b", r["player"]["block"] + int(block))
@@ -813,6 +832,23 @@ def pending_pick(before, after, option, first, plan, submitted):
     return True
 
 
+def unchanged_group_health(raw, after, args):
+    """After strict state matching, allow group debuffs with stable target identities."""
+    card = raw["hand"][args["card_index"]]
+    if card.get("type") != "Skill" or card.get("preview_unavailable"):
+        return False
+    previews = [card.get("stats"), card.get("preview_stats")]
+    previews.extend(v.get("stats") for v in card.get("preview_by_target") or [])
+    if any("damage" in (stats or {}) for stats in previews):
+        return False
+    before, now = raw["enemies"], after["enemies"]
+    ids = [e.get("instance_id") for e in before]
+    return (len(before) == len(now) == len(set(ids)) and None not in ids
+            and all(a["hp"] > 0 and all(a.get(k) == b.get(k)
+                    for k in ("instance_id", "id", "index", "hp", "block"))
+                    for a, b in zip(before, now)))
+
+
 def run(api, obs, stamp, command, hide=False):
     """Validate the entire syntax first, then resolve one action per fresh observation."""
     tokens = tokens_for(command)
@@ -884,6 +920,7 @@ def run(api, obs, stamp, command, hide=False):
                 and raw["hand"][args["card_index"]].get("target_type") == "AllEnemies"
                 and any(a and "target_index" in a for a, _ in plan[submitted:])
                 and not all(f"t{j}" in tokens[submitted][1] for j in range(len(raw["enemies"])))
+                and not unchanged_group_health(raw, after["frame"]["raw"], args)
             ):
                 return obs, receipt + " 群攻后请复核后续单体目标"
         else:
