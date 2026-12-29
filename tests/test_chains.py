@@ -102,6 +102,20 @@ class Combat(unittest.TestCase):
         self.assertIn("自身（遗物）", run(api,"chain 1 3"))
         self.assertEqual(len(api.calls),1)
 
+    def test_prediction_mismatch_identifies_unchanged_block_and_extra_status(self):
+        a, b, c = combat()
+        for f in (a,b):
+            f["frame"]["raw"]["player"]["block"] = 10
+        a["frame"]["raw"]["hand"][0]["preview_stats"]["block"] = 9
+        b["frame"]["raw"]["enemies"][0]["powers"] = [
+            dict(id="POWER.SLOW_POWER", amount=1, visible_amount=20),
+            dict(id="POWER.SHRINK_POWER", amount=2, visible_amount=2)]
+        api = Recorded(a,b,c)
+        reason = run(api, "chain 1 3?t0.Slow=20")
+        self.assertIn("自身（盾预计19实际10）", reason)
+        self.assertIn("敌人（t0 SHRINK实际2）", reason)
+        self.assertEqual(len(api.calls),1)
+
     def test_after_play_upgrade_checks_all_other_fields(self):
         for pile in ("discard_pile", "exhaust_pile"):
             a, b, c = combat()

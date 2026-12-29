@@ -176,6 +176,32 @@ def pile_note(expected, actual):
     return ""
 
 
+def unit_note(before, after):
+    """Differences from the prediction, not from the pre-action snapshot."""
+    changes = []
+    for k, label in (("hp", "血"), ("block", "盾"), ("powers", "状态"),
+                     ("relics", "遗物"), ("potions", "药水"), ("deck", "牌组")):
+        a, b = before.get(k), after.get(k)
+        if a == b:
+            continue
+        if k in ("hp", "block") and type(a) is int and type(b) is int:
+            label += f"预计{a}实际{b}"
+        elif k == "powers":
+            left, right = a or [], b or []
+            old = [p for p in left if p not in right]
+            new = [p for p in right if p not in left]
+            if len(old) <= 1 and len(new) == 1:
+                key = new[0].get("id")
+                amount = new[0].get("visible_amount", new[0].get("amount"))
+                name = key.removeprefix("POWER.").removesuffix("_POWER") if isinstance(key, str) else ""
+                if (re.fullmatch(r"[\w-]{1,40}", name) and type(amount) is int
+                        and sum(p.get("id") == key for p in right) == 1
+                        and all(p.get("id") == key for p in old)):
+                    label = f"{name}实际{amount}"
+        changes.append(label)
+    return "、".join(changes)
+
+
 def _same(expected, actual, reasons):
     if expected == actual:
         return True
@@ -197,12 +223,17 @@ def _same(expected, actual, reasons):
                 if field in ("discard_pile", "exhaust_pile"):
                     label += pile_note(expected.get(field), actual.get(field))
                 if field == "player" and isinstance(expected.get(field), dict) and isinstance(actual.get(field), dict):
-                    before, after = expected[field], actual[field]
-                    changed = [name for k, name in (("hp", "血"), ("block", "盾"), ("powers", "状态"),
-                               ("relics", "遗物"), ("potions", "药水"), ("deck", "牌组"))
-                               if before.get(k) != after.get(k)]
-                    if changed:
-                        label += "（" + "、".join(changed) + "）"
+                    if note := unit_note(expected[field], actual[field]):
+                        label += f"（{note}）"
+                if field == "enemies":
+                    before, after = expected.get(field) or [], actual.get(field) or []
+                    diff = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+                    if len(before) == len(after) and len(diff) == 1:
+                        i = diff[0]
+                        a, b = before[i], after[i]
+                        if (a.get("id"), a.get("name")) == (b.get("id"), b.get("name")):
+                            if note := unit_note(a, b):
+                                label += f"（t{i} {note}）"
                 reasons.append(label)
     return False
 
@@ -647,7 +678,7 @@ def planned_picker(first, chosen):
             or first.get("min_select") != 0
             or first.get("selected_indices")
             or not (src.get("purpose") == "combat_choice"
-                    or (src.get("purpose") == "discard" and src.get("source_zone") == "hand"))
+                    or (src.get("purpose") == "discard" and src.get("source_zone") in ("hand", "deck")))
             or src.get("provenance") != "gui_selector" or not src.get("in_combat")
             or src.get("source_zone") not in ("hand", "deck", "rows")
             or src.get("can_skip") is not (count == 0) or src.get("min_select") != 0

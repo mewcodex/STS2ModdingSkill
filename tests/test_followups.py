@@ -170,6 +170,19 @@ class TestFollowups(unittest.TestCase):
             if ok:
                 self.assertEqual(api.calls[-1]["action"], "confirm_selection")
 
+    def test_discard_marks_keep_the_original_deck_slots(self):
+        for status in ("completed", "pending"):
+            frames = [optional_picker("AABCD", indices, "deck") for indices in ([], [0], [0,3])]
+            for f in frames:
+                f["frame"]["raw"]["selection_context"]["purpose"] = "discard"
+            api = Recorded(*frames, nav(), status=status)
+            run(api, "chain c0 c3 confirm")
+            self.assertEqual([c["args"].get("indices") for c in api.calls], ["0","3",None])
+            frames[2]["frame"]["raw"]["selected_indices"] = [1,3]
+            api = Recorded(*frames, nav(), status=status)
+            run(api, "chain c0 c3 confirm")
+            self.assertEqual(len(api.calls),2)
+
     def test_confirm_after_exact_marks(self):
         for status in ("completed", "pending"):
             api = Recorded(optional_picker("ABCD",zone="deck"),
