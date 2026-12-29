@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -16,33 +17,44 @@ def unsafe_filename(name):
             or any(c in '/\\:*?"<>|' or ord(c) < 32 or 127 <= ord(c) <= 159 for c in name))
 
 
-def scan(root: Path, errors: list, warnings: list):
+def scan(root: Path, errors: list, warnings: list, *, wanted=None, digest=sha256):
+    """Scan all manifests for matching IDs, but only inspect selected payloads."""
+    def describe(path):
+        return {**file_info(path), "sha256": digest(path)}
+
     manifests = []
     if not root.is_dir():
         errors.append(f"Directory not found: {root}")
         return manifests
-    files = list(walk_files(root))
-    for path in files:
-        relative = path.relative_to(root)
-        if any(part in {".git", "bin", "obj", ".godot"} for part in relative.parts):
-            warnings.append(f"Review development/cache content in payload: {relative}")
-        if path.name.lower() in {"sts2.dll", "godotsharp.dll", "0harmony.dll", "slaythespire2.pck"}:
-            warnings.append(f"Review bundled game/shared binary; normally not a mod payload: {relative}")
+    for path in walk_files(root):
+        if wanted is None:
+            relative = path.relative_to(root)
+            if any(part in {".git", "bin", "obj", ".godot"} for part in relative.parts):
+                warnings.append(f"Review development/cache content in payload: {relative}")
+            if path.name.lower() in {"sts2.dll", "godotsharp.dll", "0harmony.dll", "slaythespire2.pck"}:
+                warnings.append(f"Review bundled game/shared binary; normally not a mod payload: {relative}")
         if path.suffix.lower() != ".json":
             continue
         try:
             data = strict_json(path)
         except (OSError, ValueError) as error:
             likely = path.with_suffix(".dll").is_file() or path.with_suffix(".pck").is_file() or path.name == "mod_manifest.json"
-            (errors if likely else warnings).append(f"Invalid JSON {path}: {error}")
+            if wanted is not None and path.stem not in wanted:
+                # Unknown IDs cannot be silently considered checked.
+                if likely or isinstance(error, OSError):
+                    warnings.append(f"Could not identify comparison manifest {path}: {error}")
+                continue
+            (errors if likely or wanted is not None else warnings).append(f"Invalid JSON {path}: {error}")
             continue
         if not is_manifest(data):
             continue
         mod_id = data.get("id")
+        if wanted is not None and (not isinstance(mod_id, str) or mod_id not in wanted):
+            continue
         if unsafe_filename(mod_id) or mod_id != mod_id.strip():
             errors.append(f"Missing/unsafe manifest id: {path}")
             continue
-        item = {"id": mod_id, "version": data.get("version"), "manifest": str(path), "files": [file_info(path, True)]}
+        item = {"id": mod_id, "version": data.get("version"), "manifest": str(path), "files": [describe(path)]}
         if path.name != mod_id + ".json":
             warnings.append(f"Noncanonical manifest filename: {path.name}; prefer {mod_id}.json for distribution")
         if not isinstance(data.get("version"), str) or not data["version"].strip():
@@ -81,7 +93,7 @@ def scan(root: Path, errors: list, warnings: list):
                 continue
             if artifact.stat().st_size == 0:
                 errors.append(f"Empty artifact: {artifact}")
-            info = file_info(artifact, True)
+            info = describe(artifact)
             if artifact.suffix == ".pck":
                 try:
                     info["pck_header"] = pck_header(artifact)
@@ -109,7 +121,7 @@ def scan(root: Path, errors: list, warnings: list):
         if item["id"] in seen:
             errors.append(f"Duplicate mod id {item['id']}: {seen[item['id']]} and {item['manifest']}")
         seen[item["id"]] = item["manifest"]
-    if not manifests:
+    if not manifests and wanted is None:
         errors.append(f"No runtime mod manifest found under {root}")
     return manifests
 
@@ -185,7 +197,13 @@ def main():
     parser.add_argument("path", type=Path, help="Package directory, or uploader workspace with --workshop")
     parser.add_argument("--workshop", action="store_true")
     parser.add_argument("--compare-to", type=Path, help="Deployed mod directory or mods root; compare required artifacts by manifest ID")
+    parser.add_argument("--audit-all", action="store_true",
+                        help="Also validate unrelated mods under --compare-to (default: matching IDs only)")
+    parser.add_argument("--brief", action="store_true", help="Compact JSON summary, errors and warnings")
     args = parser.parse_args()
+    if args.audit_all and not args.compare_to:
+        parser.error("--audit-all requires --compare-to; pass the directory as path to audit it alone")
+    digest = cache(sha256)  # Invocation-local. Distinct paths are always checked independently.
     errors, warnings = [], []
     root = args.path.expanduser().resolve()
     result = {"path": str(root)}
@@ -193,18 +211,26 @@ def main():
         if args.workshop:
             result["workshop"] = workshop_check(root, errors, warnings)
         source = root / "content" if args.workshop else root
-        result["manifests"] = scan(source, errors, warnings)
+        result["manifests"] = scan(source, errors, warnings, digest=digest)
         if args.compare_to:
             other_errors, other_warnings = [], []
             target_root = args.compare_to.expanduser().resolve()
-            targets = scan(target_root, other_errors, other_warnings)
+            wanted = None if args.audit_all else {item["id"] for item in result["manifests"]}
+            result["comparison_scope"] = "all" if args.audit_all else "matching_ids"
+            targets = scan(target_root, other_errors, other_warnings, wanted=wanted, digest=digest)
             result["comparison_scan_warnings"] = other_warnings
             # Errors are retained: a duplicate ID makes an apparent match ambiguous.
             errors.extend(f"Comparison target: {error}" for error in other_errors)
-            mapping = {item["id"]: item for item in targets}
+            mapping = {}
+            for target in targets:
+                key = target["id"]
+                # The scan already reported a duplicate. Never present an arbitrary copy as a match.
+                mapping[key] = None if key in mapping else target
             compared = []
             for item in result["manifests"]:
                 target = mapping.get(item["id"])
+                if target is None and item["id"] in mapping:
+                    continue
                 if not target:
                     errors.append(f"Deployed mod not found: {item['id']}")
                     continue
@@ -212,7 +238,7 @@ def main():
                 for info in item["files"]:
                     original = Path(info["path"])
                     deployed = Path(target["manifest"]) if original == Path(item["manifest"]) else directory / original.name
-                    matched = deployed.is_file() and sha256(deployed) == info["sha256"]
+                    matched = deployed.is_file() and digest(deployed) == info["sha256"]
                     compared.append({"source": str(original), "target": str(deployed), "same_sha256": matched})
                     if not matched:
                         errors.append(f"Missing/different deployed artifact: {deployed}")
@@ -221,7 +247,18 @@ def main():
         errors.append(str(error))
     result.update({"ok": not errors, "errors": errors, "warnings": list(dict.fromkeys(warnings)),
                    "scope": "Static package checks only. Does not prove managed DLL validity, resource dependency closure, successful loading, gameplay compatibility or actual enabled mods."})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    if args.brief:
+        manifests = result.pop("manifests", [])
+        result["mods"] = [{"id": m["id"], "version": m["version"], "files": len(m["files"])}
+                          for m in manifests]
+        if "comparison" in result:
+            pairs = result.pop("comparison")
+            result["compared_files"] = len(pairs)
+            result["matched_files"] = sum(pair["same_sha256"] for pair in pairs)
+        if "workshop" in result:
+            result["workshop"] = {k: v for k, v in result["workshop"].items()
+                                  if k in ("explicit_fields", "published_file_id", "previews")}
+    print(json.dumps(result, ensure_ascii=False, indent=None if args.brief else 2))
     return 1 if errors else 0
 
 

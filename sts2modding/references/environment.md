@@ -2,10 +2,10 @@
 
 ## 快速发现
 
-从 skill 根目录运行；这些脚本只读，输出 JSON：
+目标安装已知且没有版本变化时直接沿用。新环境从技能根目录选一条命令。--brief 只输出安装与版本信息，跳过模组、工坊及用户目录。需要排查存档或重复模组时去掉它。
 
 ```powershell
-python scripts/discover_sts2.py
+python scripts/discover_sts2.py --brief
 python scripts/discover_sts2.py --game-dir '<游戏安装目录>' --hash
 python scripts/discover_sts2.py --steam-root '<Steam 客户端目录>'
 ```
@@ -56,7 +56,7 @@ python scripts/discover_sts2.py --steam-root '<Steam 客户端目录>'
 
 ## 记录版本的最小信息
 
-记录游戏 `release_info.json`（version/commit）、Steam buildid/BetaKey、`sts2.dll` 路径和必要时的 SHA-256；记录 .NET SDK、`sts2.runtimeconfig.json` 的 tfm、Godot/MegaDot、BaseLib/RitsuLib 实际版本。PCK 头或 GDRE 恢复日志可辅助识别引擎版本。
+新建或迁移时按需记录游戏 `release_info.json`（version/commit）、Steam buildid/BetaKey、`sts2.dll` 路径和必要时的 SHA-256；记录 .NET SDK、`sts2.runtimeconfig.json` 的 tfm、Godot/MegaDot、BaseLib/RitsuLib 实际版本。PCK 头或 GDRE 恢复日志可辅助识别引擎版本。
 
 历史基础示例使用 `v0.111.0` / `41cef1ea` / `net9.0`。近期角色注册和兼容案例使用 `v0.114.0`，对应的本地发行文件曾记录 commit `a7b9a9c0`。同一游戏版本号下可能有不同热修，复用缓存前核对 commit 或程序集哈希。Steam 频道与游戏自身的 `branch` 字段分别记录。
 

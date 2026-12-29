@@ -107,6 +107,8 @@ def main():
     parser.add_argument("--steam-root", type=Path, action="append", default=[], help="Repeat for additional Steam roots/libraries")
     parser.add_argument("--user-dir", type=Path, help="Actual user:// root, e.g. a Proton prefix path")
     parser.add_argument("--hash", action="store_true", help="Hash game assemblies (not the large game PCK)")
+    parser.add_argument("--brief", action="store_true",
+                        help="Only report game installations and versions. Skip mod and user-data inventories.")
     args = parser.parse_args()
     warnings, errors = [], []
     roots = {p.expanduser().resolve() for p in [*args.steam_root, *default_steam_roots()] if p.is_dir()}
@@ -160,12 +162,21 @@ def main():
             mac_exe_dir = game / "SlayTheSpire2.app/Contents/MacOS"
             exe_dir = mac_exe_dir if mac_exe_dir.is_dir() else (game / "Contents/MacOS" if (game / "Contents/MacOS").is_dir() else game)
             item["local_mods_root"] = str(exe_dir / "mods")
-            item["local_mods"] = inventory_mods(exe_dir / "mods", warnings)
+            if not args.brief:
+                item["local_mods"] = inventory_mods(exe_dir / "mods", warnings)
         except (OSError, ValueError) as error:
             errors.append(f"Incomplete installation scan for {game}: {error}")
         installations.append(item)
     if not installations:
         errors.append("No STS2 installation found; pass --game-dir or inspect Steam Installed Files")
+    if args.brief:
+        summary = [{"game_dir": item["game_dir"], "buildid": item.get("buildid"),
+                    "beta_key": item.get("beta_key"), "assemblies": item["assemblies"],
+                    "release_info": item["release_info"]} for item in installations]
+        print(json.dumps({"app_id": APP_ID, "installations": summary, "warnings": warnings,
+                          "errors": errors, "scope": "Installations only; no mods or user data scanned."},
+                         ensure_ascii=False))
+        return 1 if errors else 0
     workshop = []
     for library in sorted(libraries):
         root = library / f"steamapps/workshop/content/{APP_ID}"
