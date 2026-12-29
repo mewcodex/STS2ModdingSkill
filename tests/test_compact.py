@@ -333,6 +333,21 @@ class CompactTest(unittest.TestCase):
         frame["raw"]["alternatives"].append(dict(label="替代"))
         self.assertIsNone(brief.reward_choices(frame))
 
+    def test_reroll_reward_preserves_numbers_and_labels(self):
+        obs = state()
+        frame = obs["frame"]
+        extra = option("choose_reward_alternative", alternative_index=1, label="重掷")
+        frame.update(screen="CARD_SELECTION", raw=dict(decision="card_reward", can_skip=True,
+                     cards=[dict(id="CARD.A", name="示例", cost=1, description="保留。")],
+                     alternatives=[dict(index=0,label="跳过"),dict(index=1,label="重掷")]),
+                     options=[option("select_card_reward",card_index=0),option("skip_card_reward"),extra])
+        text = capture(lambda: brief.overview(obs, dense=True, reward_text=True))
+        self.assertIn("0=c0 示例@1 保留。",text)
+        self.assertIn("1=跳过 2=重掷",text)
+        for bad in [dict(label="不同"),dict(alternative_index=0),dict(extra=True)]:
+            extra["command"]["args"] = dict({"alternative_index":1,"label":"重掷"}, **bad)
+            self.assertIsNone(brief.reward_choices(frame))
+
     def test_public_intents_and_hp(self):
         o = state()
         e = o["frame"]["raw"]["enemies"][0]

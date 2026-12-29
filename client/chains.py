@@ -670,16 +670,19 @@ def select_plan(raw, names):
 
 
 def planned_picker(first, chosen):
-    """Expected public state of an optional combat picker after an explicit selection."""
+    """Expected public state of an optional picker after an explicit selection."""
     src = first.get("selection_context") or {}
+    enchant = (src.get("purpose") == "enchant" and src.get("source_zone") == "deck"
+               and src.get("in_combat") is False and first.get("selected_indices") == [])
     count = first.get("selected_count")
     if (type(count) is not int or count < 0 or (count and src.get("source_zone") != "hand")
             or not chosen or first.get("can_skip") is not (count == 0) or not first.get("can_confirm")
             or first.get("min_select") != 0
             or first.get("selected_indices")
-            or not (src.get("purpose") == "combat_choice"
-                    or (src.get("purpose") == "discard" and src.get("source_zone") in ("hand", "deck")))
-            or src.get("provenance") != "gui_selector" or not src.get("in_combat")
+            or not (enchant or (src.get("in_combat") is True and (
+                src.get("purpose") == "combat_choice"
+                or (src.get("purpose") == "discard" and src.get("source_zone") in ("hand", "deck")))))
+            or src.get("provenance") != "gui_selector"
             or src.get("source_zone") not in ("hand", "deck", "rows")
             or src.get("can_skip") is not (count == 0) or src.get("min_select") != 0
             or src.get("max_select") != first.get("max_select")):

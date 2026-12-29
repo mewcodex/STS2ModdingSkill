@@ -183,6 +183,21 @@ class TestFollowups(unittest.TestCase):
             run(api, "chain c0 c3 confirm")
             self.assertEqual(len(api.calls),2)
 
+    def test_enchant_deck_full_selection_stops_at_shop(self):
+        for cmd in ("chain c2 c1 c3", "chain c2 c1 c3 confirm"):
+            frames = [optional_picker("ABCDE", indices, "deck") for indices in ([], [2], [1,2])]
+            for f in frames:
+                r = f["frame"]["raw"]
+                r["max_select"] = 3
+                r["selection_context"].update(purpose="enchant", in_combat=False, max_select=3)
+            api = Recorded(*frames, screen("SHOP","shop",[]))
+            run(api,cmd)
+            self.assertEqual([c["args"]["indices"] for c in api.calls], ["2","1","3"])
+            frames[1]["frame"]["raw"]["player"]["hp"] -= 1
+            api = Recorded(*frames, nav())
+            run(api,cmd)
+            self.assertEqual(len(api.calls),1)
+
     def test_confirm_after_exact_marks(self):
         for status in ("completed", "pending"):
             api = Recorded(optional_picker("ABCD",zone="deck"),

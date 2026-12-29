@@ -268,22 +268,33 @@ def candidates(raw, picks, dense=False):
         print(a.get("label", "?"))
 
 
-def reward_choices(frame):
-    """Ordinary one-card rewards only. Preserve every original slot and menu number."""
+def reward_choices(frame, *, menu_only=False):
+    """Preserve every original card slot and verify each extra menu entry."""
     raw = frame.get("raw") or {}
     cards = raw.get("cards") or []
+    alternatives = raw.get("alternatives") or []
     if (frame["screen"] != "CARD_SELECTION" or raw.get("decision") != "card_reward"
             or not cards or not raw.get("can_skip") or raw.get("can_confirm")
             or any(raw.get(k) for k in ("selected_indices", "selected_count", "selection_context"))
             or any(raw.get(k) is not None for k in ("min_select", "max_select"))
-            or [x.get("label") for x in raw.get("alternatives") or []] != ["跳过"]):
+            or not alternatives or alternatives[0].get("label") != "跳过"):
         return None
     cmds = [o["command"] for o in frame["options"]]
-    if (len(cmds) != len(cards)+1 or cmds[-1]["action"] != "skip_card_reward"
-            or cmds[-1].get("args") or any(c["action"] != "select_card_reward"
-            or c.get("args") != {"card_index": i} for i, c in enumerate(cmds[:-1]))):
+    n = len(cards)
+    if (len(cmds) != n + len(alternatives) or cmds[n]["action"] != "skip_card_reward"
+            or cmds[n].get("args") or any(c["action"] != "select_card_reward"
+            or c.get("args") != {"card_index": i} for i, c in enumerate(cmds[:n]))):
         return None
-    return " ".join(f"{i}=c{i}{item(c, True)}" for i, c in enumerate(cards)) + f" {len(cards)}=跳过"
+    entries = [] if menu_only else [f"{i}=c{i}{item(c, True)}" for i, c in enumerate(cards)]
+    entries.append(f"{n}=跳过")
+    for j, alt in enumerate(alternatives[1:], 1):
+        cmd, label = cmds[n+j], alt.get("label")
+        if (alt.get("index") != j or not isinstance(label, str) or not label.strip()
+                or cmd["action"] != "choose_reward_alternative"
+                or cmd.get("args") != {"alternative_index": j, "label": label}):
+            return None
+        entries.append(f"{n+j}={label}")
+    return " ".join(entries)
 
 
 def bundle_rows(raw):
@@ -311,15 +322,14 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
     else:
         if line := g.fool_line(raw):
             print(line)
-        if (dense or (reward_text and len(raw.get("cards") or []) <= 5)) and (reward := reward_choices(frame)):
+        show_reward = reward_text and len(raw.get("cards") or []) <= 5
+        if (dense or show_reward) and (reward := reward_choices(frame, menu_only=show_reward)):
             cards = raw["cards"]
-            if reward_text and len(cards) <= 5:
+            if show_reward:
                 for i in range(len(cards)):
                     print(f"{i}=", end="")
                     inspect(view, f"card c{i}")
-                print(f"{len(cards)}=跳过")
-            else:
-                print(reward)
+            print(reward)
             others = ""
         elif screen == "CARD_BUNDLE":
             groups = bundle_rows(raw)
