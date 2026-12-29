@@ -91,6 +91,21 @@ class BatchDraft(unittest.TestCase):
         b["frame"]["raw"]["discard_pile"][0]["id"] = "different"
         self.check([a, b, c], "chain 1 3?out=2", 1)
 
+    def test_temporary_free_copy_exhausts_at_normal_price(self):
+        a, b, c = combat()
+        for f in (a, b):
+            f["frame"]["raw"]["exhaust_pile"] = []
+        a["frame"]["raw"]["hand"][0]["cost"] = 0
+        r = b["frame"]["raw"]
+        r["context"]["energy"] = 2
+        r["hand"][0]["can_play"] = True
+        r["exhaust_pile"].append(dict(r["discard_pile"].pop(), cost=2))
+        self.check([a,b,c], "chain 1 3", 1)
+        self.check([a,b,c], "chain 1 3?out=2")
+        self.check([a,b,c], "chain 1 3?out=1", 1)
+        r["exhaust_pile"][0]["id"] = "different"
+        self.check([a,b,c], "chain 1 3?out=2", 1)
+
     def test_power_removal_requires_present_then_absent(self):
         a, b, c = combat()
         self.check([a, b, c], "chain 1 3?p.Weak=off", 1)
