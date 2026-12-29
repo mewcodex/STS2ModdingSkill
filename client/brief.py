@@ -286,6 +286,12 @@ def reward_choices(frame):
     return " ".join(f"{i}=c{i}{item(c, True)}" for i, c in enumerate(cards)) + f" {len(cards)}=跳过"
 
 
+def bundle_rows(raw):
+    if raw.get("bundle_preview"):
+        return [("预览", raw["bundle_preview"])]
+    return [(f"包{b['index']}", b.get("cards") or []) for b in raw.get("bundles") or []]
+
+
 def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False):
     frame = view["frame"]
     raw = frame.get("raw") or {}
@@ -315,6 +321,20 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             else:
                 print(reward)
             others = ""
+        elif screen == "CARD_BUNDLE":
+            groups = bundle_rows(raw)
+            show_text = reward_text and sum(len(cards) for _, cards in groups) <= 6
+            offset = 0
+            for title, cards in groups:
+                if show_text:
+                    for i in range(offset, offset + len(cards)):
+                        print(title, end=" ")
+                        inspect(view, f"card c{i}")
+                else:
+                    print(title, " ".join(f"c{i}{item(c, dense)}" for i, c in enumerate(cards, offset)))
+                offset += len(cards)
+            if not groups:
+                print("当前预览无牌面，可取消预览后对照各包")
         elif screen == "CARD_SELECTION":
             candidates(raw, picks, dense)
         elif screen == "CARDS_VIEW" and raw.get("cards"):
@@ -496,6 +516,8 @@ def inspect(view, query):
     op, *args = query.split()
     zones = {"h": r.get("hand"), "c": r.get("cards"), "d": p.get("deck"),
              "p": p.get("potions"), "r": p.get("relics"), "a": r.get("commands")}
+    if frame["screen"] == "CARD_BUNDLE":
+        zones["c"] = [c for _, cards in bundle_rows(r) for c in cards]
     if op in ("card", "detail") and args:
         for token in args:
             if token[:1] not in zones or not token[1:].isdecimal():

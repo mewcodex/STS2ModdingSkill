@@ -10,6 +10,29 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_bundle_views_number_across_rows_but_never_reuse_hidden_cards(self):
+        obs = state()
+        frame = obs["frame"]
+        cards = [dict(id=f"CARD.{i}", index=0, name=name, cost=1, description="抽牌。")
+                 for i, name in enumerate(["甲", "乙", "丙"])]
+        frame.update(screen="CARD_BUNDLE", options=[option("preview_bundle", bundle_index=i) for i in range(2)])
+        raw = frame["raw"]
+        raw.update(decision="card_bundle", bundles=[dict(index=0, cards=cards[:2]), dict(index=1, cards=cards[2:])])
+        text = capture(lambda: brief.overview(obs, dense=True, reward_text=True))
+        self.assertIn("包1 c2 丙", text)
+        self.assertIn("preview_bundle", text)
+        self.assertIn("丙", capture(brief.inspect, obs, "card c2"))
+        raw["bundles"] = []
+        frame["options"] = [option("confirm_bundle"), option("cancel_bundle")]
+        with self.assertRaises(ValueError):
+            brief.inspect(obs, "card c0")
+        raw["bundle_preview"] = cards[2:]
+        text = capture(lambda: brief.overview(obs, dense=True))
+        self.assertIn("预览 c0丙", text)
+        self.assertNotIn("甲", text)
+        self.assertIn("cancel_bundle", text)
+        self.assertIn("丙", capture(brief.inspect, obs, "detail c0"))
+
     def test_power_tips_are_bound_to_unit_slot_and_id(self):
         obs = state()
         raw = obs["frame"]["raw"]

@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
@@ -213,11 +214,32 @@ internal static partial class GameStateService
         {
             raw["decision"] = "card_bundle";
             var bundles = VisibleBundles(bundleScreen);
+            // Card numbers are local to this view. A preview moves the actual
+            // card nodes into a different, visible row and hides all bundles.
+            var slot = 0;
+            var small = bundles.Sum(b => b.Bundle.Count) <= 6;
             raw["bundles"] = bundles.Select((bundle, i) => new
             {
                 index = i,
-                cards = bundle.Bundle.Select((card, cardIndex) => PublicCard(card, cardIndex)).ToArray(),
+                cards = bundle.Bundle.Select((card, cardIndex) => {
+                    text?.Read("c", slot++, card, reward: small, displayNode: bundle.CardNodes.ElementAtOrDefault(cardIndex));
+                    return PublicCard(card, cardIndex);
+                }).ToArray(),
             }).ToArray();
+            if (bundles.Length == 0 &&
+                bundleScreen.GetNodeOrNull<Godot.Control>("%BundlePreviewContainer") is { } preview &&
+                preview.IsVisibleInTree() && bundleScreen.GetNodeOrNull<Godot.Control>("%Cards") is { } holders &&
+                preview.IsAncestorOf(holders))
+            {
+                var visible = holders.GetChildren().OfType<NPreviewCardHolder>()
+                    .Where(h => h.IsVisibleInTree() && !h.IsQueuedForDeletion() &&
+                        h.CardNode is { Visibility: MegaCrit.Sts2.Core.Entities.UI.ModelVisibility.Visible } node &&
+                        node.IsVisibleInTree() && h.CardModel != null).ToArray();
+                raw["bundle_preview"] = visible.Select((h, i) => {
+                    text?.Read("c", i, h.CardModel!, h, reward: visible.Length <= 6);
+                    return PublicCard(h.CardModel!, i);
+                }).ToArray();
+            }
             for (int i = 0; i < bundles.Length; i++)
             {
                 frame.Identities.Add(bundles[i]);

@@ -54,7 +54,8 @@ internal sealed class BridgeCardText(string? request)
         }
     }
 
-    public void Read(string zone, int index, CardModel card, NCardHolder? holder = null, bool reward = false)
+    public void Read(string zone, int index, CardModel card, NCardHolder? holder = null, bool reward = false,
+        NCard? displayNode = null)
     {
         if (!reward && _slots.Count == 1 && _slots.Contains("reward")) return;
         var slot = zone + index;
@@ -63,7 +64,7 @@ internal sealed class BridgeCardText(string? request)
         var source = "pile";
         try
         {
-            var node = holder?.CardNode;
+            var node = holder?.CardNode ?? displayNode;
             if (node == null && card.Pile?.Type == PileType.Hand)
                 node = NCard.FindOnTable(card);
             if (node != null && Godot.GodotObject.IsInstanceValid(node)
