@@ -2067,26 +2067,19 @@ internal static class GameActionService
             });
         }
 
-        // Evolution opens a separate overlay. The native button awaits it and
-        // runs AfterSelectingOption, including restoring Proceed on the rest screen.
-        if (options[request.option_index.Value] is MegaCrit.Sts2.Core.Entities.RestSite.EvolveRestSiteOption evolve)
+        // The native button runs AfterSelectingOption even when a mod supplies
+        // more options. Calling the synchronizer alone misses the exit and refresh.
+        var selected = options[request.option_index.Value];
+        var button = (currentScreen as NRestSiteRoom)?.GetButtonForOption(selected);
+        if (button == null || !button.IsVisibleInTree() || !button.IsEnabled)
+            throw new ApiException(409, "invalid_action", "Rest option button is not ready.");
+        button.ForceClick();
+        if (selected is MegaCrit.Sts2.Core.Entities.RestSite.EvolveRestSiteOption)
         {
-            var button = (currentScreen as NRestSiteRoom)?.GetButtonForOption(evolve);
-            if (button == null || !button.IsVisibleInTree() || !button.IsEnabled)
-                throw new ApiException(409, "invalid_action", "Evolution button is not ready.");
-            button.ForceClick();
             await WaitForNextFrameAsync();
             return new ActionResponsePayload { action = "choose_rest_option", status = "pending", stable = false };
         }
-
-        // Fire-and-forget: ChooseLocalOption returns Task<bool> which for SMITH
-        // blocks until card selection completes. We must not await it, otherwise
-        // the HTTP response would be stuck waiting for the AI to interact with
-        // the card selection screen.
-        ObserveBackgroundResult(
-            RunManager.Instance.RestSiteSynchronizer.ChooseLocalOption(request.option_index.Value),
-            "choose_rest_option");
-        var stable = await WaitForRestOptionTransitionAsync(TimeSpan.FromSeconds(10));
+        var stable = await WaitForRestOptionTransitionAsync(selected, TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload
         {
@@ -2103,7 +2096,8 @@ internal static class GameActionService
     /// Detects: screen change (SMITH  - card selection), ProceedButton appearance
     /// (HEAL), or options list change.
     /// </summary>
-    private static async Task<bool> WaitForRestOptionTransitionAsync(TimeSpan timeout)
+    private static async Task<bool> WaitForRestOptionTransitionAsync(
+        MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption selected, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < deadline)
@@ -2118,19 +2112,13 @@ internal static class GameActionService
                 return true;
             }
 
-            // ProceedButton became available (e.g. after HEAL)
-            var proceedButton = restSiteRoom.ProceedButton;
-            if (proceedButton != null && GodotObject.IsInstanceValid(proceedButton) && proceedButton.IsEnabled)
-            {
+            // A previous purchase may have already enabled Proceed. Wait until
+            // the selected option is consumed and any new buttons are ready.
+            var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
+            if (GameStateService.CanProceed(restSiteRoom) &&
+                !options.Any(o => ReferenceEquals(o, selected)) &&
+                options.Where(o => o.IsEnabled).All(o => restSiteRoom.GetButtonForOption(o) is { IsEnabled: true }))
                 return true;
-            }
-
-            if (RunManager.Instance.RestSiteSynchronizer.GetLocalOptions().Count == 0)
-            {
-                restSiteRoom.Call(NRestSiteRoom.MethodName.ShowProceedButton);
-                ActiveScreenContext.Instance.Update();
-                return true;
-            }
         }
 
         return false;

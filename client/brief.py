@@ -467,9 +467,14 @@ def concise_details(data, *, text="", token=""):
 
 def native_text(view, token, card):
     entries = view.get("card_text")
-    if token[0] not in "hcdpr" or not isinstance(entries, dict):
+    if not isinstance(entries, dict):
         return ""
-    row = entries.get(token[0] + str(int(token[1:])))
+    if token.startswith("power."):
+        row = entries.get(token)
+    elif token[0] in "hcdpr":
+        row = entries.get(token[0] + str(int(token[1:])))
+    else:
+        return ""
     sources = ("tooltip",) if token[0] in "pr" else ("label", "pile")
     if (not isinstance(row, dict) or not card.get("id") or row.get("id") != card["id"]
             or not isinstance(row.get("text"), str) or row.get("source") not in sources):
@@ -534,9 +539,10 @@ def inspect(view, query):
         print(compact({key: r[key] for key in chains.RESOURCES if key in r}))
     elif op == "power":
         for who, unit in enumerate([p, *(r.get("enemies") or [])], -1):
-            for v in unit.get("powers") or []:
-                if not args or any(s in g.label(v) or s in v.get("id","") for s in args):
-                    print("自" if who == -1 else who, g.label(v), g.power_value(v), g.card_text(v))
+            for index, v in enumerate(unit.get("powers") or []):
+                tip = native_text(view, f"power.{who}.{index}", v)
+                if not args or any(s in g.label(v) or s in v.get("id","") or s in tip for s in args):
+                    print("自" if who == -1 else who, g.label(v), g.power_value(v), tip or g.card_text(v))
     elif op == "deck":
         deck = p.get("deck") or []
         print(len(deck), " ".join(f"d{i}{item(c)}" for i, c in enumerate(deck)) if args else grouped(deck))

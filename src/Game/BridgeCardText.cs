@@ -1,4 +1,6 @@
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Entities.UI;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
@@ -13,6 +15,25 @@ internal sealed class BridgeCardText(string? request)
     private readonly HashSet<string> _slots = new((request ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries)
         .Take(64), StringComparer.Ordinal);
     public Dictionary<string, object> Entries { get; } = new();
+
+    public void ReadPowers(Creature unit, int owner)
+    {
+        if (!_slots.Contains("power")) return;
+        var index = -1;
+        foreach (var power in unit.Powers)
+        {
+            index++;
+            try
+            {
+                if (!power.IsVisible || power.HoverTips.FirstOrDefault() is not HoverTip tip ||
+                    string.IsNullOrWhiteSpace(tip.Description)) continue;
+                Entries[$"power.{owner}.{index}"] = new {
+                    id = power.Id.ToString(), title = tip.Title, text = tip.Description, source = "tooltip"
+                };
+            }
+            catch (Exception) { /* Keep the icon counter even when a mod cannot build its tooltip. */ }
+        }
+    }
 
     public void ReadTooltips(Player player)
     {

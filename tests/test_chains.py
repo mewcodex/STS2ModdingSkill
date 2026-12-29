@@ -272,6 +272,16 @@ def selection():
 
 
 class Navigation(unittest.TestCase):
+    def test_rest_optional_repeat_requires_explicit_exit(self):
+        from chains import navigation
+        f = screen("REST", "rest_site", [
+            option("choose_option", option_index=0), option("ui_proceed")])
+        with self.assertRaisesRegex(ValueError, "需要重新选择"):
+            navigation(f["frame"], "next")
+        self.assertEqual(step.resolve(f, step.key(f), "1")["command"]["action"], "ui_proceed")
+        f["frame"]["options"].pop(0)
+        self.assertEqual(navigation(f["frame"], "next"), "0")
+
     def test_upgrade_suffix_is_required(self):
         obs = screen("CARD_SELECTION", "card_select", [option("select_cards", indices="0")],
                      cards=[dict(name="挥砍+", id="CARD.SWING", upgraded=True)])

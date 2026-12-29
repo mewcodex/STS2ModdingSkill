@@ -117,7 +117,8 @@ class Console:
             print(HELP)
             return
         read = getattr(self.api, "get_for_read", None)
-        if not self.hide and callable(read) and command.startswith(("look ", "card ", "detail ")):
+        if not self.hide and callable(read) and (
+                command == "power" or command.startswith(("look ", "card ", "detail ", "power "))):
             obs = read(command)
         else:
             obs = self.api.get(ready=True)

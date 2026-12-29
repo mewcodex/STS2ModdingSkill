@@ -169,6 +169,7 @@ internal static partial class GameStateService
             },
         };
         text?.ReadTooltips(player);
+        text?.ReadPowers(player.Creature, -1);
         // Keep draw composition but canonicalize BEFORE it crosses the HTTP boundary.
         raw["draw_pile_count"] = pcs?.DrawPile.Cards.Count ?? 0;
         raw["draw_pile_public"] = pcs?.DrawPile.Cards.GroupBy(c => c.Id.ToString())
@@ -329,6 +330,8 @@ internal static partial class GameStateService
                 return frame;
             }
             raw["decision"] = "combat_play";
+            if (text != null)
+                for (var i = 0; i < enemies.Count; i++) text.ReadPowers(enemies[i], i);
             var queue = pcs!.OrbQueue;
             raw["orb_capacity"] = queue.Capacity;
             raw["orbs"] = queue.Orbs.Select((orb, i) => BuildCombatOrbPayload(orb, i)).ToArray();
@@ -448,6 +451,8 @@ internal static partial class GameStateService
             raw["options"] = rest.options;
             foreach (var o in rest.options.Where(o => o.is_enabled))
                 frame.Add("choose_option", "choose_rest_option", new { option_index = o.index }, option: o.index);
+            // Optional repeat purchases can coexist with an enabled, visible exit.
+            if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
         }
         else if (GetMerchantInventoryScreen(screen)?.IsOpen == true)
         {

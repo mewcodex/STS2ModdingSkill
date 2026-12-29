@@ -65,6 +65,8 @@ def get_for_read(command):
     slots = []
     for query in queries[:8]:
         words = query.split()
+        if words and words[0] == "power":
+            slots.append("power")
         if words and words[0] in ("card", "detail"):
             slots.extend(t[0] + str(int(t[1:])) for t in words[1:] if re.fullmatch(r"[hcdpr][0-9]{1,6}", t))
     return get(ready=True, text_slots=slots)

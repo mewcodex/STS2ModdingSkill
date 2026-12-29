@@ -10,6 +10,22 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_power_tips_are_bound_to_unit_slot_and_id(self):
+        obs = state()
+        raw = obs["frame"]["raw"]
+        power = dict(id="POWER.SHARED", amount=1, visible_amount=20)
+        raw["player"]["powers"] = [power]
+        raw["enemies"] = [dict(powers=[power], intents=[dict(type="Attack")])]
+        obs["card_text"] = {
+            f"power.{owner}.0": dict(id=power["id"], title="计数", text=desc, source="tooltip")
+            for owner, desc in [(-1, "我方效果"), (0, "敌方效果")]}
+        text = capture(brief.inspect, obs, "power 计数")
+        self.assertIn("自 SHARED 20 (amount=1) 计数 我方效果", text)
+        self.assertIn("0 SHARED 20 (amount=1) 计数 敌方效果", text)
+        obs["card_text"]["power.0.0"]["id"] = "POWER.OTHER"
+        self.assertNotIn("敌方效果", capture(brief.inspect, obs, "power"))
+        self.assertNotIn("我方效果", capture(brief.inspect, step.public_view(obs, True), "power"))
+
     def test_tooltips_use_real_slots_and_ids(self):
         obs = state()
         player = obs["frame"]["raw"]["player"]
@@ -101,6 +117,11 @@ class CompactTest(unittest.TestCase):
             self.assertIn("card_text", redacted)
 
     def test_query_uses_one_observation(self):
+        for command in ["power", "power 力量", "look power"]:
+            api = Fake()
+            api.get_for_read = Mock(return_value=api.current)
+            capture(quick.Console(api).handle, command)
+            api.get_for_read.assert_called_once_with(command)
         api = Fake()
         api.get_for_read = Mock(return_value=api.current)
         api.get = Mock(wraps=api.get)
