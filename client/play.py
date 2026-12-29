@@ -68,7 +68,9 @@ def get_for_read(command):
         if words and words[0] == "power":
             slots.append("power")
         if words and words[0] in ("card", "detail"):
-            slots.extend(t[0] + str(int(t[1:])) for t in words[1:] if re.fullmatch(r"[hcdpr][0-9]{1,6}", t))
+            for t in words[1:]:
+                if match := re.fullmatch(r"([hcd]|s?[pr])([0-9]{1,6})", t):
+                    slots.append(match[1] + str(int(match[2])))
     return get(ready=True, text_slots=slots)
 
 

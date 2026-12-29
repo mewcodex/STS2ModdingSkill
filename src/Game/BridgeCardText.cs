@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 
 namespace STS2AIAgent.Game;
 
@@ -35,16 +36,25 @@ internal sealed class BridgeCardText(string? request)
         }
     }
 
-    public void ReadTooltips(Player player)
+    public void ReadTooltips(Player player, IScreenContext? shop = null)
     {
         foreach (var slot in _slots)
         {
-            if (slot.Length < 2 || slot[0] is not ('r' or 'p') ||
-                !int.TryParse(slot.AsSpan(1), out var index) || index < 0) continue;
+            int prefix = shop == null ? 1 : 2;
+            if (slot.Length <= prefix || (shop != null && slot[0] != 's') || slot[prefix - 1] is not ('r' or 'p') ||
+                !int.TryParse(slot.AsSpan(prefix), out var index) || index < 0) continue;
             try
             {
-                var model = slot[0] == 'p' ? (AbstractModel?)player.PotionSlots.ElementAtOrDefault(index)
-                    : player.Relics.ElementAtOrDefault(index);
+                AbstractModel? model;
+                if (shop == null)
+                    model = slot[0] == 'p' ? player.PotionSlots.ElementAtOrDefault(index)
+                        : player.Relics.ElementAtOrDefault(index);
+                else if (slot[1] == 'p')
+                    model = GameStateService.GetMerchantPotionEntries(shop).ElementAtOrDefault(index)
+                        is { IsStocked: true } potion ? potion.Model : null;
+                else
+                    model = GameStateService.GetMerchantRelicEntries(shop).ElementAtOrDefault(index)
+                        is { IsStocked: true } relic ? relic.Model : null;
                 if (model == null) continue;
                 var tip = model is PotionModel p ? p.HoverTip : ((RelicModel)model).HoverTip;
                 if (!string.IsNullOrWhiteSpace(tip.Description))

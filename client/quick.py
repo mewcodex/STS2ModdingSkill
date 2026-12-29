@@ -8,7 +8,7 @@ import recap
 import step
 
 HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles
-查 card h0 c1 d2 p0 r0 a0 / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
+查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前仅指本回合该单位的状态列表不变。brief 展开

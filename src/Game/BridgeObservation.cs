@@ -479,6 +479,7 @@ internal static partial class GameStateService
         else if (GetMerchantInventoryScreen(screen)?.IsOpen == true)
         {
             var shop = BuildShopPayload(screen, includeCards: false)!;
+            text?.ReadTooltips(player, screen);
             raw["decision"] = "shop";
             // Read each public card once. The old intermediate shop descriptor
             // formatted its unbound Description and then discarded the result.

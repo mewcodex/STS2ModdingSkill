@@ -227,6 +227,31 @@ class CompactTest(unittest.TestCase):
         self.assertIn("4=喝2→1", capture(brief.overview, obs))
         self.assertEqual(obs, initial)
 
+    def test_shop_tips_are_stock_bound_and_separate_from_inventory(self):
+        obs = state()
+        frame = obs["frame"]
+        frame["screen"] = "SHOP"
+        r = frame["raw"]
+        r.update(decision="shop", relics=[dict(index=2, id="RELIC.SALE", cost=115, is_stocked=True)],
+                 potions=[dict(index=0, id="POTION.SHOP", cost=24, is_stocked=True)])
+        r["player"]["potions"] = [dict(index=0, id="POTION.OWNED")]
+        obs["card_text"] = {slot: dict(id=mid, text=title, source="tooltip")
+                            for slot, mid, title in [("sr2", "RELIC.SALE", "遗物说明"),
+                                ("sp0", "POTION.SHOP", "药水说明"), ("p0", "POTION.OWNED", "自带药")]}
+        text = capture(brief.inspect, obs, "card sr02 sp0")
+        for s in ["遗物说明", "药水说明", "115", "24"]:
+            self.assertIn(s, text)
+        self.assertNotIn("自带药", text)
+        self.assertIn("自带药", capture(brief.inspect, obs, "card p0"))
+        obs["card_text"]["sr2"]["id"] = "RELIC.OTHER"
+        self.assertNotIn("遗物说明", capture(brief.inspect, obs, "card sr2"))
+        r["relics"][0]["is_stocked"] = False
+        with self.assertRaises(ValueError):
+            brief.inspect(obs, "card sr2")
+        frame["screen"] = "COMBAT"
+        with self.assertRaises(ValueError):
+            brief.inspect(obs, "card sp0")
+
     def test_shop_menus_are_not_inventory_slots(self):
         obs = state()
         frame = obs["frame"]

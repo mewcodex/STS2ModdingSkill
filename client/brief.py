@@ -491,11 +491,12 @@ def native_text(view, token, card):
         return ""
     if token.startswith("power."):
         row = entries.get(token)
-    elif token[0] in "hcdpr":
-        row = entries.get(token[0] + str(int(token[1:])))
+    elif token[0] in "hcdpr" or token.startswith(("sp", "sr")):
+        zone = token[:2] if token[0] == "s" else token[:1]
+        row = entries.get(zone + str(int(token[len(zone):])))
     else:
         return ""
-    sources = ("tooltip",) if token[0] in "pr" else ("label", "pile")
+    sources = ("tooltip",) if token[0] in "prs" else ("label", "pile")
     if (not isinstance(row, dict) or not card.get("id") or row.get("id") != card["id"]
             or not isinstance(row.get("text"), str) or row.get("source") not in sources):
         return ""
@@ -518,13 +519,16 @@ def inspect(view, query):
              "p": p.get("potions"), "r": p.get("relics"), "a": r.get("commands")}
     if frame["screen"] == "CARD_BUNDLE":
         zones["c"] = [c for _, cards in bundle_rows(r) for c in cards]
+    if frame["screen"] == "SHOP" and r.get("decision") == "shop":
+        zones.update(sr=r.get("relics"), sp=r.get("potions"))
     if op in ("card", "detail") and args:
         for token in args:
-            if token[:1] not in zones or not token[1:].isdecimal():
-                raise ValueError("card h0 c1 d2 p0 r0 a0")
-            items = zones[token[0]] or []
-            i = int(token[1:])
-            if token[0] == "c" and frame["screen"] == "SHOP":
+            zone = token[:2] if token[0] == "s" else token[:1]
+            if zone not in zones or not token[len(zone):].isdecimal():
+                raise ValueError("card h0 c1 d2 p0 r0 a0；商店 sr0 sp1")
+            items = zones[zone] or []
+            i = int(token[len(zone):])
+            if zone in ("c", "sr", "sp") and frame["screen"] == "SHOP":
                 matches = [v for v in items if v.get("index") == i and v.get("is_stocked")]
                 c = matches[0] if len(matches)==1 else None
             else:
@@ -541,8 +545,11 @@ def inspect(view, query):
             data = {k: c[k] for k in keys if c.get(k) is not None}
             native = native_text(view, token, c)
             text = native or g.card_text(c)
-            full = op == "detail" or not c.get("name") or not (text or data.get("runtime_specs"))
-            label = item(c, dense=not full) if token[0] not in "pr" else g.label(c)
+            if zone in ("sp", "sr"):
+                data["cost"] = c.get("cost")
+            full = (op == "detail" or not (c.get("name") or (zone in ("sp", "sr") and native))
+                    or not (text or data.get("runtime_specs")))
+            label = item(c, dense=not full) if token[0] not in "prs" else g.label(c)
             if native and full and token[0] in "hcd":
                 data["template"] = c.get("description")
             elif native and not full and "{" not in native and "}" not in native:
