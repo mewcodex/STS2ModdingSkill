@@ -81,6 +81,17 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_calculated_damage_requires_live_preview(self):
+        for preview, expected in [(5, 2), (4, 1), (None, 1), (5.5, 1)]:
+            a,b,c = combat()
+            for card in (a["frame"]["raw"]["hand"][0], b["frame"]["raw"]["discard_pile"][0]):
+                card.update(type="Attack", stats={"calculateddamage":5, "hitcount":2})
+            a["frame"]["raw"]["hand"][0]["preview_stats"] = (
+                {"calculateddamage":preview, "extradamage":1} if preview is not None else {})
+            api = Recorded(a,b,c)
+            reason = run(api, "chain 1 3")
+            self.assertEqual(len(api.calls), expected, reason)
+
     def test_suffix_bound_on_first_frame_only(self):
         a,b,c = combat()
         first = a["frame"]["raw"]["player"]
@@ -399,6 +410,23 @@ class Navigation(unittest.TestCase):
             step.resolve(obs, step.key(obs), "card:0:挥砍")
         self.assertEqual(step.resolve(obs, step.key(obs), "card:0:挥砍+"),
                          step.resolve(obs, step.key(obs), "card:0:CARD.SWING"))
+    def test_multiple_gold_claims(self):
+        first = reward("Gold", "Card", "Gold")
+        second = reward("Card", "Gold")
+        api = Recorded(first, second, reward("Card"), selection())
+        self.assertEqual(run(api, "chain gold gold card"), "completed")
+        self.assertEqual([a["args"]["reward_index"] for a in api.calls], [0, 1, 0])
+        second["frame"]["raw"]["rewards"][1]["description"] = "changed"
+        self.assertIn("奖励内容变化", run(Recorded(first, second), "chain gold gold"))
+        for command in ("chain gold card", "chain gold gold gold", "chain gold potion gold"):
+            api = Recorded(first)
+            with self.assertRaises(ValueError):
+                run(api, command)
+            self.assertFalse(api.calls)
+        first["frame"]["raw"]["rewards"][-1]["claimable"] = False
+        with self.assertRaises(ValueError):
+            run(Recorded(first), "chain gold gold")
+
     def test_reindex_reward(self):
         api = Recorded(
             reward("Gold", "Potion", "Card"), reward("Potion", "Card"), reward("Card"), selection()

@@ -313,6 +313,15 @@ def whole_preview(value):
             type(value) is float and value.is_integer() and abs(value) < 2**53)
 
 
+def preview_damage(card, stats):
+    if "damage" in stats:
+        return stats["damage"]
+    if (card.get("type") == "Attack" and not card.get("preview_unavailable")
+            and stats is not card.get("stats")):
+        return stats.get("calculateddamage", 0)
+    return 0
+
+
 def changed_as_planned(before, after, args, guard=None, basic=False, reasons=None):
     """Match a public deterministic transition, including all untouched state."""
     if not advanced(before, after) or after["frame"]["screen"] != "COMBAT":
@@ -408,7 +417,7 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
     for i, e in enumerate(r["enemies"]):
         # Non-targeted skills and collateral effects can change other enemies.
         # Infer direct AOE only from an explicit all-enemies attack preview.
-        hit = stats.get("damage", 0) if i == target else 0
+        hit = preview_damage(card, stats) if i == target else 0
         if (
             not basic
             and target is None
@@ -420,7 +429,7 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
                 (v.get("stats") for v in card.get("preview_by_target") or [] if v.get("enemy_index") == i),
                 None,
             )
-            hit = (preview or card.get("preview_stats") or {}).get("damage", 0)
+            hit = preview_damage(card, preview or card.get("preview_stats") or {})
         if not whole_preview(hit) or hit < 0:
             return False
         hit = int(hit)
@@ -592,7 +601,7 @@ def reward_id(frame, token):
     ]
 
 
-def navigation(frame, token):
+def navigation(frame, token, count=1):
     screen, r = frame["screen"], frame["raw"]
     if token == "leave":
         require(screen == "SHOP" and r.get("decision") == "shop"
@@ -601,7 +610,8 @@ def navigation(frame, token):
     if token in REWARDS:
         require(screen == "REWARD", "不在奖励页")
         rewards = [x for x in r.get("rewards") or [] if x["reward_type"] == REWARDS[token]]
-        require(len(rewards) == 1 and rewards[0].get("claimable"), "奖励缺失、重复或不可领")
+        require(count >= 1 and len(rewards) == count and all(x.get("claimable") for x in rewards),
+                "奖励缺失、重复或不可领")
         return one(frame, "ui_claim_reward", reward_index=rewards[0]["index"])
     if token == "next":
         if screen == "REWARD":
@@ -641,6 +651,10 @@ def navigation(frame, token):
 def navigation_plan(obs, stamp, names):
     # Accept a visible, verified Proceed as an alias, never a generic event number.
     f = obs["frame"]
+    gold = names.count("gold")
+    if gold > 1:
+        require(f["screen"] == "REWARD" and names[:gold] == ["gold"] * gold
+                and len(reward_id(f, "gold")) == gold, "多份金币须在开头逐份写齐 gold")
     if names[0] == "leave":
         require(names[1] == "next" and (len(names)==2 or MAP.fullmatch(names[2])),
                 "离店用 chain leave next，可接 map:行:列")
@@ -666,7 +680,7 @@ def navigation_plan(obs, stamp, names):
             token in REWARDS or token in CHEST or token == "next" or MAP.fullmatch(token),
             f"未知导航动作 {token}",
         )
-        if token in REWARDS:
+        if token in REWARDS and token != "gold":
             require(token not in names[:i], "同类奖励逐个决定")
         if token == "card":
             require(i == len(names) - 1, "打开卡奖后重新决定")
@@ -860,7 +874,7 @@ def unchanged_group_health(raw, after, args):
         return False
     previews = [card.get("stats"), card.get("preview_stats")]
     previews.extend(v.get("stats") for v in card.get("preview_by_target") or [])
-    if any("damage" in (stats or {}) for stats in previews):
+    if any({"damage", "calculateddamage"}.intersection(stats or {}) for stats in previews):
         return False
     before, now = raw["enemies"], after["enemies"]
     ids = [e.get("instance_id") for e in before]
@@ -897,8 +911,10 @@ def run(api, obs, stamp, command, hide=False):
                                      planned_sequence(first["raw"], plan))
             else:
                 if item in REWARDS and first["screen"] == "REWARD":
-                    require(reward_id(first, item) == reward_id(view["frame"], item), "奖励内容变化")
-                token = item if item.isdecimal() else navigation(view["frame"], item)
+                    claimed = names[:i].count(item)
+                    require(reward_id(first, item)[claimed:] == reward_id(view["frame"], item), "奖励内容变化")
+                count = names[i:].count(item) if item == "gold" else 1
+                token = item if item.isdecimal() else navigation(view["frame"], item, count)
             option = step.resolve(obs, stamp, token)
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             if not submitted:

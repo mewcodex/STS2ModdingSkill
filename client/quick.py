@@ -17,7 +17,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 验 chain 4 7?out=1,t0.Weak=off · 上张离手后费用、状态消失。resources 看公开面板，预期全文放在下一动作之后，如 chain 4 7 {"clocks":[]}
 简写 p.*shell=4 按当前唯一状态ID末词绑定。新加状态用完整ID
 球 chain 1 3?orb=冰霜:2:5 · 只允许上一步向空槽追加一个球，按名称或ID:被动:激发核对
-奖 chain gold potion relic card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
+奖 chain gold potion relic card · 两份金币 chain gold gold card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
 选 c 编号取首屏，只有计划好选哪几张并确认时才写末尾 confirm。中断按新屏重看，不重发。
 图 空奖励页 next 接预选地图时自动复核，建议写明类型 map:3:4:RestSite。换幕或换首领时停下。
 店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
