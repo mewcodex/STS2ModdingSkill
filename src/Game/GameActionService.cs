@@ -1953,11 +1953,16 @@ internal static class GameActionService
             });
         }
 
+        // Some events replace or mutate the options synchronously. Capture the
+        // old page before dispatch, otherwise we wait for a second transition.
+        var previousEventId = eventModel.Id?.Entry;
+        var previousSignature = BuildEventOptionSignature(eventModel);
+        var previousCount = options.Count;
         RunManager.Instance.EventSynchronizer.ChooseLocalOption(request.option_index.Value);
         var stableOption = await WaitForEventOptionTransitionAsync(
-            eventModel.Id?.Entry,
-            BuildEventOptionSignature(eventModel),
-            options.Count,
+            previousEventId,
+            previousSignature,
+            previousCount,
             TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload

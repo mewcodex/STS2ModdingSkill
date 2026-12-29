@@ -139,6 +139,17 @@ class ConsoleTest(unittest.TestCase):
         self.assertIn("未提交", capture(cli.handle, "1"))
         self.assertFalse(api.calls)
 
+    def test_stale_notice_distinguishes_changes_without_retry(self):
+        api = Fake()
+        cli = quick.Console(api)
+        capture(cli.handle, "brief")
+        api.current["control"]["revision"] += 1
+        self.assertIn("公开字段相同", capture(cli.handle, "1"))
+        api.current = copy.deepcopy(api.current)
+        api.current["frame"]["raw"]["hand"][0]["preview_stats"] = {"block": 8}
+        self.assertIn("手牌或预览", capture(cli.handle, "1"))
+        self.assertFalse(api.calls)
+
     def test_console_one_decision_per_observation(self):
         api = Fake()
         cli = quick.Console(api)

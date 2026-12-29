@@ -103,6 +103,22 @@ def submit(api, obs, stamp, command, hide=False):
     return obs, f"已提交{len(removed)}/{len(actions)}" + (f" {status}" if removed else "")
 
 
+def changed_fields(previous, current):
+    """Compare only the filtered menu and public fields, never print raw values."""
+    if previous is None:
+        return "缺少上次画面"
+    if previous["screen"] != current["screen"]:
+        return "页面切换"
+    changed = ["菜单"] if previous.get("options") != current.get("options") else []
+    before, after = previous.get("raw") or {}, current.get("raw") or {}
+    for key, name in (("context", "楼层或回合资源"), ("player", "自身"), ("enemies", "敌人"),
+                      ("hand", "手牌或预览"), ("cards", "候选牌"), ("options", "选项"),
+                      ("draw_pile_public", "抽牌堆"), ("discard_pile", "弃牌堆")):
+        if before.get(key) != after.get(key):
+            changed.append(name)
+    return "、".join(changed[:4]) or ("其他公开字段" if before != after else "公开字段相同，凭据已变")
+
+
 class Console:
     def __init__(self, api, hide=False, reward_text=False):
         self.api = api
@@ -111,6 +127,7 @@ class Console:
         self.stamp = None
         self.room = None
         self.previous = None
+        self.last_frame = None
 
     def handle(self, command, explicit=None):
         if command == "help":
@@ -133,7 +150,10 @@ class Console:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None
             if seen is None or seen != stamp or not obs["control"]["ready"]:
-                print("观察已变或缺少 stamp，未提交")
+                reason = ("缺少 stamp" if seen is None else "未就绪" if not obs["control"]["ready"]
+                          else "指定 stamp 已失效" if explicit is not None
+                          else changed_fields(self.last_frame, view["frame"]))
+                print("未提交 ·", reason)
             else:
                 try:
                     obs, status = submit(self.api, obs, seen, command, self.hide)
@@ -200,6 +220,7 @@ class Console:
             self.previous = raw
         self.room = room
         self.stamp = stamp if obs["control"]["ready"] else None
+        self.last_frame = frame if self.stamp else None
 
 
 def main():
