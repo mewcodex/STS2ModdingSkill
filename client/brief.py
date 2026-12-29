@@ -91,6 +91,13 @@ def menu(frame):
             desc = prefix + str(args[key])
         elif action in ("use_potion", "discard_potion") and "potion_index" in args:
             desc = ("喝" if action == "use_potion" else "弃药") + str(args["potion_index"]) + target(args)
+            if action == "discard_potion":
+                potions = (raw.get("player") or {}).get("potions") or []
+                desc += next((g.label(p) for p in potions if p.get("index") == args["potion_index"]), "")
+        elif action == "choose_target":
+            desc = g.target_label(raw, args.get("target_index"))
+        elif action == "cancel_target":
+            desc = "取消选目标"
         elif action == "close_cards_view":
             desc = "关闭卡牌预览"
         elif action == "panel_action":
@@ -165,6 +172,10 @@ def overview(view, show_boss=True, short=False):
                                     f"${c['cost']}{'*' if c.get('on_sale') else ''}"
                                     for c in raw.get(key) or [] if c.get("is_stocked")))
             print("删牌", raw.get("card_removal_cost", "?"))
+            if raw.get("shop_potions_full"):
+                print("药槽已满，弃药不会自动购买，腾空后再选购药。"
+                      if any(o["command"]["action"] == "discard_potion" for o in frame["options"])
+                      else "药槽已满，当前不能弃药。")
         elif screen == "MAP":
             marks = [(p["row"], p["col"]) for row in (raw.get("map") or {}).get("rows", [])
                      for p in row if p.get("marked")]

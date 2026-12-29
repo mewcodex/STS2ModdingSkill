@@ -70,6 +70,45 @@ def capture(fn, *args):
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_picker_labels_follow_current_candidates(self):
+        view = state()
+        frame = view["frame"]
+        # Legacy capture: the picker order differed from the combat order.
+        frame.update(screen="TARGET_SELECTION", raw=dict(enemies=[
+            dict(id="MONSTER.OVICOPTER", hp=33), dict(id="MONSTER.TOUGH_EGG", hp=22)]),
+            options=[option("choose_target", target_index=1), option("choose_target", target_index=0),
+                     option("cancel_target")])
+        text = capture(brief.overview, view)
+        self.assertIn("0=候选1 TOUGH_EGG 22血", text)
+        self.assertIn("1=候选0 OVICOPTER 33血", text)
+        self.assertIn("2=取消选目标", text)
+        # A filtered picker can expose a single enemy from combat slot 1.
+        frame["raw"]["enemies"] = [dict(id="MONSTER.QUEEN", hp=419, combat_index=1, block=20)]
+        frame["options"].pop(0)
+        for render in (brief.overview, brief.g.compact):
+            self.assertIn("候选0 战斗位1 QUEEN 419血+20盾", capture(render, view))
+        self.assertIn("目标信息缺失", brief.g.target_label(frame["raw"], -1))
+
+    def test_shop_discard_uses_inventory_slot_not_stock_or_menu(self):
+        view = state()
+        frame = view["frame"]
+        frame.update(screen="SHOP", raw=dict(cards=[], shop_potions_full=True,
+            player=dict(potions=[dict(index=1, id="POTION.FIRE_POTION")]),
+            potions=[dict(index=1, id="POTION.COLORLESS_POTION", is_stocked=True, cost=49)]),
+            options=[option("discard_potion", potion_index=1), option("leave_room")])
+        text = capture(brief.overview, view)
+        self.assertIn("0=弃药1FIRE_POTION", text)
+        self.assertIn("弃药不会自动购买", text)
+        self.assertNotIn("=购药", text)
+        frame["options"].pop(0)
+        self.assertIn("当前不能弃药", capture(brief.overview, view))
+        frame["raw"].pop("shop_potions_full")
+        frame["raw"]["player"]["potions"] = []
+        frame["options"].append(option("buy_potion", potion_index=1))
+        text = capture(brief.overview, view)
+        self.assertIn("1=购药1", text)
+        self.assertNotIn("弃药", text)
+
     def test_seq(self):
         api = Fake()
         capture(quick.submit, api, api.get(), step.key(api.get()), "seq 1 3 2")

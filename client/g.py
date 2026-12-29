@@ -81,6 +81,17 @@ def resources(raw, brief=False):
         print(label(pet), pet["hp"], "/", pet["max_hp"], "block", pet["block"], powers(pet))
 
 
+def target_label(raw, index):
+    targets = raw.get("enemies") or []
+    if type(index) is not int or not 0 <= index < len(targets):
+        return "目标信息缺失，请重读"
+    unit = targets[index]
+    slot = unit.get("combat_index")
+    where = f"战斗位{slot} " if slot is not None else ""
+    block = f"+{unit['block']}盾" if unit.get("block") else ""
+    return f"候选{index} {where}{label(unit)} {unit.get('hp','?')}血{block}"
+
+
 def compact(obs):
     frame = obs["frame"]
     raw = frame.get("raw") or {}
@@ -107,6 +118,10 @@ def compact(obs):
         for i, card in enumerate(raw["hand"]):
             print(i, card_label(card) + custom_targets(frame, i, card), "cost", card_cost(card), "" if card.get("can_play") else "不可打出",
                   card.get("enchantment") or "")
+        return
+    if frame["screen"] == "TARGET_SELECTION":
+        for i in range(len(raw.get("enemies") or [])):
+            print(target_label(raw, i))
         return
     if frame["screen"] == "MAP":
         print(raw.get("choices"))

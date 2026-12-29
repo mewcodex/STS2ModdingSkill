@@ -235,8 +235,11 @@ internal static partial class GameStateService
         {
             frame.screen = "TARGET_SELECTION";
             raw["decision"] = "choose_target";
-            var targets = BridgeTargetCandidates(targeting);
-            raw["enemies"] = targets.Select(n => new { id = n.Entity.ModelId.ToString(), hp = n.Entity.CurrentHp }).ToArray();
+            var targets = BridgeTargetCandidates(targeting, enemies);
+            raw["enemies"] = targets.Select(n => new {
+                id = n.Entity.ModelId.ToString(), hp = n.Entity.CurrentHp, block = n.Entity.Block,
+                combat_index = CombatIndex(enemies, n),
+            }).ToArray();
             for (int i = 0; i < targets.Length; i++)
             {
                 frame.Identities.Add(targets[i]);
@@ -460,8 +463,17 @@ internal static partial class GameStateService
             foreach (var r in shop.relics.Where(r => r.is_stocked && r.enough_gold))
                 frame.Add("buy_relic", "buy_relic", new { relic_index = r.index }, option: r.index);
             if (player.PotionSlots.Any(p => p == null))
+            {
                 foreach (var p in shop.potions.Where(p => p.is_stocked && p.enough_gold))
                     frame.Add("buy_potion", "buy_potion", new { potion_index = p.index }, option: p.index);
+            }
+            // The shop payload's enough_gold also requires a free slot. Check
+            // stock and price on the merchant entry before offering a discard.
+            else if (GetMerchantPotionEntries(screen).Any(p => p.IsStocked && p.EnoughGold))
+            {
+                raw["shop_potions_full"] = true;
+                AddPotionDiscards(frame, run, player);
+            }
             if (shop.card_removal?.available == true && !shop.card_removal.used && shop.card_removal.enough_gold)
                 frame.Add("remove_card", "remove_card_at_shop");
             if (CanCloseShopInventory(screen)) frame.Add("leave_room", "close_shop_inventory");
@@ -493,9 +505,7 @@ internal static partial class GameStateService
                 if (rewards.can_proceed)
                     frame.Add("ui_proceed_rewards", "leave_pending_rewards");
                 if (blockedPotion != null)
-                    foreach (var (potion, index) in player.PotionSlots.Select((p, i) => (p, i)))
-                        if (potion != null && CanDiscardPotionAtIndex(run, index))
-                            frame.Add("discard_potion", "discard_potion", new { potion_index = index }, option: index);
+                    AddPotionDiscards(frame, run, player);
                 if (frame.options.Count == 0) frame.reason = "manual_unclaimable_reward";
             }
             else if (rewards?.can_proceed == true && CanCollectRewardsAndProceed(screen))
@@ -522,10 +532,29 @@ internal static partial class GameStateService
         return frame;
     }
 
-    internal static NCreature[] BridgeTargetCandidates(NTargetManager picker) =>
-        NCombatRoom.Instance?.CreatureNodes
+    private static void AddPotionDiscards(BridgeFrame frame, RunState run, Player player)
+    {
+        for (int i = 0; i < player.PotionSlots.Count; ++i)
+            if (CanDiscardPotionAtIndex(run, i))
+                frame.Add("discard_potion", "discard_potion", new { potion_index = i }, option: i);
+    }
+
+    private static int? CombatIndex(List<Creature> enemies, NCreature node)
+    {
+        var index = enemies.IndexOf(node.Entity);
+        return index >= 0 ? index : null;
+    }
+
+    internal static NCreature[] BridgeTargetCandidates(NTargetManager picker, List<Creature>? enemies = null)
+    {
+        // Scene nodes can be in spawn order. Use live combat order for both
+        // rendering and execution, retaining picker-only candidates at the end.
+        enemies ??= CombatManager.Instance.DebugOnlyGetState()?.Enemies.Where(e => e.IsAlive).ToList() ?? [];
+        return NCombatRoom.Instance?.CreatureNodes
             .Where(n => n.IsVisibleInTree() && n.Entity.IsHittable && picker.AllowedToTargetNode(n))
+            .OrderBy(n => CombatIndex(enemies, n) ?? int.MaxValue)
             .ToArray() ?? [];
+    }
 
     private static CardSelectorPrefs? BridgeGridPrefs(NCardGridSelectionScreen screen) =>
         screen.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)
