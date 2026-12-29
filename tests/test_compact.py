@@ -23,7 +23,8 @@ class CompactTest(unittest.TestCase):
         self.assertIn("示例遗物 在下一轮抽牌。", text)
         self.assertIn("can_use", text)
         self.assertIn("counter", text)
-        self.assertIn('基础变量{"Rate":30}', text)
+        self.assertNotIn("Rate", text)
+        self.assertIn('"Rate":30', capture(brief.inspect, obs, "detail r0"))
         with self.assertRaises(ValueError):
             brief.inspect(obs, "card p0")
         obs["card_text"]["p2"]["id"] = "POTION.OTHER"
@@ -57,7 +58,8 @@ class CompactTest(unittest.TestCase):
         self.assertIn("界面 获得7点格挡。额外⚡⚡", shown)
         self.assertNotIn("res://", shown)
         self.assertIn('预览=目标0{"block":7}', shown)
-        self.assertIn('基础{"block":5}', shown)
+        self.assertNotIn('基础{"block":5}', shown)
+        self.assertIn('"stats":{"block":5}', capture(brief.inspect, view, "detail h0"))
         self.assertIn("{Block:diff()}", capture(brief.inspect, view, "detail h0"))
         self.assertNotIn("界面", capture(brief.inspect, view, "card h1"))
         self.assertEqual(stamp, step.key(obs))
@@ -70,6 +72,23 @@ class CompactTest(unittest.TestCase):
                         dict(text="[center][/center]"), dict(text="CARD.FOO.description")):
             view["card_text"] = {"h0": dict(entry, **invalid)}
             self.assertIn("获得5格挡", capture(brief.inspect, view, "card h0"))
+
+    def test_unused_mode_values_only_in_detail(self):
+        obs = state()
+        card = obs["frame"]["raw"]["hand"][0]
+        card.update(stats={"block":16, "artifact":2}, keywords=["12345","Retain"])
+        row = dict(id=card["id"], source="label", text="随机消耗1张状态牌。")
+        obs["card_text"] = {"h0": row}
+        shown = capture(brief.inspect, obs, "card h0")
+        self.assertIn("随机消耗1张状态牌", shown)
+        self.assertIn("Retain", shown)
+        self.assertNotIn("artifact", shown)
+        self.assertNotIn("12345", shown)
+        detail = capture(brief.inspect, obs, "detail h0")
+        self.assertIn('"artifact":2', detail)
+        self.assertIn("12345", detail)
+        row["text"] = "未解析{Block}"
+        self.assertIn('"block":16', capture(brief.inspect, obs, "card h0"))
 
     def test_hidden_intent_drops_supplement(self):
         obs = state()

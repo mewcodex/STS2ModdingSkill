@@ -455,9 +455,6 @@ def concise_details(data, *, text="", token=""):
             parts.extend("目标" + ",".join(ids) + value for value, ids in by_value.items())
     if info.get("keywords") == []:
         del info["keywords"]
-    if token.startswith(("p", "r")) and text and "vars" in info:
-        if variables := info.pop("vars"):
-            parts.append("基础变量" + compact(variables))
     if summarized:
         del info["runtime_specs"]
         if placeholder:
@@ -521,12 +518,12 @@ def inspect(view, query):
             label = item(c, dense=not full) if token[0] not in "pr" else g.label(c)
             if native and full and token[0] in "hcd":
                 data["template"] = c.get("description")
-            elif native and not full and token[0] in "hcd":
-                # The game may append keywords or enchantment text after the base description.
-                simple, rest = fill_numbers(g.card_text(c), data)
-                shown = native.partition(" ")[2]
-                if simple == shown or shown.startswith(simple + " "):
-                    data = rest
+            elif native and not full and "{" not in native and "}" not in native:
+                # Mods can keep base values from other modes. These remain available in detail.
+                data.pop("stats", None)
+                data.pop("vars", None)
+                if data.get("keywords"):
+                    data["keywords"] = [k for k in data["keywords"] if not str(k).lstrip("-").isdecimal()]
             elif not native and not full:
                 text, data = fill_numbers(text, data)
             if not full and isinstance(c.get("enchantment"), str) and c["enchantment"].startswith("ENCHANTMENT."):
