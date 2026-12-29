@@ -10,6 +10,22 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_relic_selection_shows_effects_and_only_explicit_skip(self):
+        obs = state()
+        f = obs["frame"]
+        f.update(screen="RELIC_SELECTION", options=[option("choose_relic", option_index=0)],
+                 raw=dict(decision="relic_selection", context=dict(act=3, floor=5),
+                          options=[dict(index=0, title="示例", description="获得[gold]力量[/gold]。")]))
+        text = capture(lambda: brief.overview(obs, dense=True))
+        self.assertIn("示例 获得力量。", text)
+        self.assertNotIn("skip_relic", text)
+        self.assertEqual(step.resolve(obs, step.key(obs), "0")["command"]["action"], "choose_relic")
+        old = step.key(obs)
+        f["options"].append(option("skip_relic"))
+        with self.assertRaises(ValueError):
+            step.resolve(obs, old, "0")
+        self.assertIn("1=skip_relic", capture(lambda: brief.overview(obs, dense=True)))
+
     def test_bundle_views_number_across_rows_but_never_reuse_hidden_cards(self):
         obs = state()
         frame = obs["frame"]

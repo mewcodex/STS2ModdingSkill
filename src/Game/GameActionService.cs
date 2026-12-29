@@ -75,6 +75,7 @@ internal static class GameActionService
             "play_card" => ExecutePlayCardAsync(request),
             "bridge_choose_target" => ExecuteBridgeTargetAsync(request.option_index),
             "bridge_cancel_target" => ExecuteBridgeTargetAsync(null),
+            "choose_relic" or "skip_relic" => ExecuteRelicSelectionAsync(actionName, request.option_index),
             "preview_bundle" or "confirm_bundle" or "cancel_bundle" or "skip_bundle" => ExecuteBundleAsync(request),
             "leave_pending_rewards" => LeavePendingRewardsAsync(),
             "choose_map_node" => ExecuteChooseMapNodeAsync(request),
@@ -132,6 +133,23 @@ internal static class GameActionService
         }
         await WaitForNextFrameAsync();
         return new ActionResponsePayload { action = action, status = "completed", stable = true };
+    }
+
+    private static async Task<ActionResponsePayload> ExecuteRelicSelectionAsync(string action, int? option)
+    {
+        if (ActiveScreenContext.Instance.GetCurrentScreen() is not NChooseARelicSelection screen)
+            throw new ApiException(409, "invalid_action", "Relic choice is closed.");
+        var holders = GameStateService.VisibleRelicChoices(screen);
+        if (action == "choose_relic" && option is int index && index >= 0 && index < holders.Length)
+            holders[index].ForceClick();
+        else if (action == "skip_relic" && option == null && holders.Length > 0 &&
+                 GameStateService.RelicSkip(screen) is { } skip)
+            skip.ForceClick();
+        else
+            throw new ApiException(409, "invalid_action", "Relic choice unavailable.");
+        await WaitForNextFrameAsync();
+        var closed = !ReferenceEquals(ActiveScreenContext.Instance.GetCurrentScreen(), screen);
+        return new ActionResponsePayload { action = action, status = closed ? "completed" : "pending", stable = closed };
     }
 
     private static async Task<ActionResponsePayload> ExecuteBridgeTargetAsync(int? targetIndex)

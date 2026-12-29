@@ -14,6 +14,7 @@ using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
+using MegaCrit.Sts2.Core.Nodes.Relics;
 using MegaCrit.Sts2.Core.Nodes.Combat;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
@@ -56,6 +57,18 @@ internal static partial class GameStateService
         screen.GetNode<Godot.Control>("%BundleRow").GetChildren().OfType<NCardBundle>()
             .Where(bundle => bundle.IsVisibleInTree() && bundle.Hitbox.IsEnabled).ToArray();
 
+    internal static NRelicBasicHolder[] VisibleRelicChoices(NChooseARelicSelection screen) =>
+        screen.GetNodeOrNull<Godot.Control>("RelicRow")?.GetChildren().OfType<NRelicBasicHolder>()
+            .Where(h => h.IsVisibleInTree() && h.IsEnabled && !h.IsQueuedForDeletion()
+                && h.Relic?.Model != null).ToArray() ?? [];
+
+    internal static MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl? RelicSkip(NChooseARelicSelection screen)
+    {
+        var button = screen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.GodotExtensions.NClickableControl>("SkipButton");
+        return button != null && button.IsVisibleInTree() && button.IsEnabled && !button.IsQueuedForDeletion()
+            ? button : null;
+    }
+
     private sealed record MapBoss(string? id, int col, int row);
 
     // Match NMapScreen's two node bindings. Only the current act's rendered map
@@ -79,6 +92,7 @@ internal static partial class GameStateService
         frame.RunIdentity = run;
         frame.CombatIdentity = CombatManager.Instance.IsInProgress ? combat : null;
         frame.screen = screen switch {
+            NChooseARelicSelection => "RELIC_SELECTION",
             NChooseABundleSelectionScreen => "CARD_BUNDLE",
             MegaCrit.Sts2.Core.Nodes.Vfx.NByrdEvolutionVfx => "BYRD_EVOLUTION",
             _ => ResolveScreen(screen)
@@ -208,6 +222,33 @@ internal static partial class GameStateService
             frame.Identities.Add(closeButton);
             frame.Add("close_cards_view", "close_cards_view");
             frame.reason = "decision_available";
+            return frame;
+        }
+        if (screen is NChooseARelicSelection relicScreen)
+        {
+            raw["decision"] = "relic_selection";
+            var holders = VisibleRelicChoices(relicScreen);
+            raw["options"] = holders.Select((holder, index) => {
+                var model = holder.Relic.Model!;
+                var id = model.Id.ToString();
+                string title = id, description = "";
+                try {
+                    var tip = model.HoverTip;
+                    title = tip.Title ?? id;
+                    description = tip.Description ?? "";
+                }
+                catch (Exception) { /* Preserve the visible choice even if a custom tooltip fails. */ }
+                frame.Identities.Add(holder);
+                frame.Identities.Add(model);
+                frame.Add("choose_relic", "choose_relic", new { option_index = index }, option: index);
+                return new { index, id, title, description };
+            }).ToArray();
+            if (holders.Length > 0 && RelicSkip(relicScreen) is { } skip)
+            {
+                frame.Identities.Add(skip);
+                frame.Add("skip_relic", "skip_relic");
+            }
+            frame.reason = frame.options.Count > 0 ? "decision_available" : "waiting_for_relic_choices";
             return frame;
         }
         if (screen is NChooseABundleSelectionScreen bundleScreen)
