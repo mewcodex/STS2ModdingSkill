@@ -119,7 +119,26 @@ class TestFollowups(unittest.TestCase):
         self.assertEqual(len(api.calls),1)
         self.assertEqual(api.checks,1)
 
-    def test_larger_or_optional_selection_stops(self):
+    def test_forced_hand_discard_checks_each_pending_click(self):
+        frames = [picker("AABCD",0),picker("ABCD",1),picker("ACD",2)]
+        for f in frames:
+            r = f["frame"]["raw"]
+            r.update(min_select=3, max_select=3, can_skip=False)
+            r["selection_context"].update(purpose="discard", provenance="gui_selector",
+                in_combat=True, min_select=3, max_select=3, can_skip=False)
+        for offset, cmd in [(0,"chain c0 c2 c4"), (1,"chain c1 c3")]:
+            api = Recorded(*frames[offset:],nav(),status="pending")
+            self.assertIn("pending",run(api,cmd))
+            self.assertEqual([c["args"]["indices"] for c in api.calls],["0","1","2"][offset:])
+        api = Recorded(*frames,nav(),status="pending")
+        self.assertIn("1/2",run(api,"chain c0 c2"))
+        for change in [dict(selected_count=1), dict(player=dict(hp=36)), dict(can_confirm=True)]:
+            api = Recorded(*frames,nav(),status="pending")
+            api.frames[2]["frame"]["raw"].update(change)
+            self.assertIn("2/3",run(api,"chain c0 c2 c4"))
+            self.assertEqual(len(api.calls),2)
+
+    def test_unverified_larger_or_optional_selection_stops(self):
         for changes in [dict(min_select=3,max_select=3), dict(min_select=1), dict(can_skip=True)]:
             a,b=picker("AABC",0),picker("ABC",1)
             for f in (a,b):

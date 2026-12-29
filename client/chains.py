@@ -724,9 +724,19 @@ def pending_pick(before, after, option, first, plan, submitted):
             return False
         return True
     source = a.get("selection_context") or {}
-    if (len(plan) != 2 or submitted != 1 or a.get("selected_count", 0)
-            or a.get("min_select") != 2 or a.get("max_select") != 2 or a.get("can_skip")
-            or source.get("purpose") != "combat_choice" or source.get("source_zone") != "hand"):
+    count = first.get("selected_count", 0)
+    limit = a.get("max_select")
+    if (type(count) is not int or count < 0 or type(limit) is not int
+            or limit != count + len(plan) or a.get("min_select") != limit or a.get("can_skip")
+            or a.get("selected_count", 0) != count + submitted - 1
+            or source.get("source_zone") != "hand"
+            or source.get("purpose") not in ("combat_choice", "discard")):
+        return False
+    # Longer sequences and discards need matching limits from the native combat selector.
+    if (limit != 2 or source["purpose"] == "discard") and (
+            source.get("provenance") != "gui_selector" or source.get("in_combat") is not True
+            or source.get("can_skip") is not False
+            or source.get("min_select") != limit or source.get("max_select") != limit):
         return False
     index = (option["command"].get("args") or {}).get("indices")
     if not isinstance(index, str) or not index.isdecimal() or int(index) >= len(a["cards"]):
