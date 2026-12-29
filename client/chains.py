@@ -617,13 +617,13 @@ def planned_picker(first, chosen):
             or first.get("min_select") != 0 or first.get("selected_count") != 0
             or first.get("selected_indices") or src.get("purpose") != "combat_choice"
             or src.get("provenance") != "gui_selector" or not src.get("in_combat")
-            or src.get("source_zone") not in ("hand", "deck")
+            or src.get("source_zone") not in ("hand", "deck", "rows")
             or not src.get("can_skip") or src.get("min_select") != 0
             or src.get("max_select") != first.get("max_select")):
         return None
     result = dict(first, can_skip=False, selected_count=len(chosen),
                   selection_context=dict(src, can_skip=False))
-    if src["source_zone"] == "deck":
+    if src["source_zone"] in ("deck", "rows"):
         result["selected_indices"] = sorted(chosen)
     else:
         left = [c for i,c in enumerate(first["cards"]) if i not in chosen]
@@ -632,11 +632,11 @@ def planned_picker(first, chosen):
 
 
 def planned_sequence(first, plan):
-    # Filling an optional hand picker can submit the selection itself. Never add a click.
+    # Filling an optional picker can submit the selection itself. Never add a click.
     return plan[-1] is None or (
         first.get("can_skip") and first.get("min_select") == 0
         and first.get("max_select") == len(plan)
-        and (first.get("selection_context") or {}).get("source_zone") == "hand")
+        and (first.get("selection_context") or {}).get("source_zone") in ("hand", "deck", "rows"))
 
 
 def select_token(frame, first, chosen, slot, planned=False):

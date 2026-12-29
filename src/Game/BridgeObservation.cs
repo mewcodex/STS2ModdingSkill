@@ -284,6 +284,7 @@ internal static partial class GameStateService
                 frame.Add("confirm_selection", "confirm_selection");
             var canSkip = canConfirm && selectedCount == 0 && minimum == 0;
             var choices = GetDeckSelectionOptions(screen);
+            var customRows = grid is NSimpleCardSelectScreen && choices.Any(c => c.Holder != null);
             if (chosen != null)
                 raw["selected_indices"] = Enumerable.Range(0, choices.Count)
                     .Where(i => chosen.Contains(choices[i].Card)).ToArray();
@@ -291,7 +292,9 @@ internal static partial class GameStateService
             raw["decision"] = "card_select";
             raw["cards"] = choices.Select((choice, i) => {
                 text?.Read("c", i, choice.Card, choice.Holder);
-                return PublicCard(choice.Card, i);
+                var item = PublicCard(choice.Card, i);
+                if (customRows) item["source_zone"] = choice.Card.Pile?.Type.ToString() ?? "Unknown";
+                return item;
             }).ToArray();
             raw["min_select"] = minimum;
             raw["max_select"] = maximum;
@@ -304,7 +307,7 @@ internal static partial class GameStateService
                     _ => selected.kind.Contains("upgrade") ? "upgrade" : selected.kind.Contains("transform") ? "transform" :
                         selected.kind.Contains("enchant") ? "enchant" : CombatManager.Instance.IsInProgress ? "combat_choice" : "unknown",
                 },
-                source_zone = selected.kind.StartsWith("combat_hand") ? "hand" :
+                source_zone = customRows ? "rows" : selected.kind.StartsWith("combat_hand") ? "hand" :
                     selected.kind.StartsWith("deck_") ? "deck" : "unknown",
                 source_id = "unknown", min_select = minimum, max_select = maximum,
                 can_skip = canSkip, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
@@ -312,6 +315,7 @@ internal static partial class GameStateService
             for (var i = 0; i < choices.Count; i++)
             {
                 frame.Identities.Add(choices[i].Card);
+                if (customRows && choices[i].Holder is { } holder) frame.Identities.Add(holder);
                 if (chosen == null || (selectedCount < maximum && !chosen.Contains(choices[i].Card)))
                     frame.Add("select_cards", "select_deck_card", new { indices = i.ToString() }, option: i);
             }

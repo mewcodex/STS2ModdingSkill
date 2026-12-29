@@ -1207,7 +1207,7 @@ internal static class GameActionService
                 handHolder);
             combatHand.Call(NPlayerHand.MethodName.CheckIfSelectionComplete);
         }
-        else if (currentScreen is NCardGridSelectionScreen gridScreen)
+        else if (currentScreen is NCardGridSelectionScreen gridScreen && selected.Holder == null)
         {
             var grid = gridScreen.GetNodeOrNull<MegaCrit.Sts2.Core.Nodes.Cards.NCardGrid>("%CardGrid");
             var index = request.option_index.Value;

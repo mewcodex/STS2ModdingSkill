@@ -257,7 +257,12 @@ def candidates(raw, picks, dense=False):
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])
     # One entry per instance, including disabled, selected and off-screen cards.
-    print(" ".join(f"c{i}{'*' if i in chosen else ''}{item(c,dense)}"
+    def zone(c):
+        value = c.get("source_zone")
+        if not value:
+            return ""
+        return {"Hand":"手", "Draw":"抽", "Discard":"弃", "Exhaust":"耗"}.get(value, value) + "·"
+    print(" ".join(f"c{i}{'*' if i in chosen else ''}{zone(c)}{item(c,dense)}"
                    + ("!" if i in picks else "") for i, c in enumerate(raw.get("cards") or [])))
     for a in raw.get("alternatives") or []:
         print(a.get("label", "?"))

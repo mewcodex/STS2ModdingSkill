@@ -1,4 +1,5 @@
 """Regression coverage for explicit navigation, stable partial picks, read-only queries."""
+import copy
 import sys
 import unittest
 from pathlib import Path
@@ -175,6 +176,32 @@ class TestFollowups(unittest.TestCase):
                           optional_picker("ABC" if zone=="deck" else "AC",[1],zone),nav())
             run(api,"chain c1 c2" if zone != "discard" else "chain c1 confirm")
             self.assertEqual(len(api.calls),1)
+
+    def test_full_optional_grid_requires_exact_marks_and_zones(self):
+        for zone in ("deck", "rows"):
+            a, b = optional_picker("ABCD",zone="deck"), optional_picker("ABCD",[1],"deck")
+            for obs in (a,b):
+                r = obs["frame"]["raw"]
+                r["max_select"] = r["selection_context"]["max_select"] = 2
+                r["selection_context"]["source_zone"] = zone
+                if zone == "rows":
+                    for i,c in enumerate(r["cards"]):
+                        c["source_zone"] = "Hand" if i < 2 else "Draw"
+            api = Recorded(a,b,nav())
+            run(api,"chain c1 c3")
+            self.assertEqual([x["args"]["indices"] for x in api.calls],["1","3"])
+            for issue in ("mark","zone","card"):
+                invalid = copy.deepcopy(b)
+                r = invalid["frame"]["raw"]
+                if issue == "mark":
+                    r["selected_indices"] = [2]
+                elif issue == "zone":
+                    r["cards"][3]["source_zone"] = "Hand"
+                else:
+                    r["cards"][3]["id"] = "OTHER"
+                api = Recorded(a,invalid,nav())
+                run(api,"chain c1 c3")
+                self.assertEqual(len(api.calls),1)
 
     def test_leave_shop_and_proceed(self):
         a=screen("SHOP","shop",[option("buy_card",card_index=1),option("leave_room")])

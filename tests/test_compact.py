@@ -10,6 +10,12 @@ from test_quick import state, Fake, capture, option, brief, quick, step
 
 
 class CompactTest(unittest.TestCase):
+    def test_public_rows_keep_sources_and_slots(self):
+        cards = [dict(name="打击", cost=1, source_zone=z) for z in ("Hand", "Draw")]
+        raw = dict(cards=cards, selected_indices=[0], selection_context=dict(source_zone="rows"))
+        line = capture(brief.candidates, raw, {1})
+        self.assertIn("c0*手·打击@1 c1抽·打击@1!", line)
+
     def test_merchant_throw_must_be_explicit(self):
         f = dict(screen="SHOP", raw=dict(decision="navigation"),
                  options=[option("ui_proceed"), option("throw_at_merchant", potion_index=1)])

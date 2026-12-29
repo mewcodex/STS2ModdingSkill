@@ -1089,8 +1089,22 @@ internal static partial class GameStateService
             // Grid holders are recycled as the user scrolls. The grid owns the
             // filtered and sorted choices, including cards without a holder.
             var grid = screen.GetNodeOrNull<NCardGrid>("%CardGrid");
-            if (grid == null || !grid.IsVisibleInTree())
+            if (grid == null)
                 return Array.Empty<SelectionOption>();
+            if (!grid.IsVisibleInTree())
+            {
+                // A simple selector can replace its hidden grid with separate public rows.
+                // Accept only one visible, connected holder per native candidate, in UI order.
+                if (screen is not NSimpleCardSelectScreen || !screen.IsVisibleInTree())
+                    return Array.Empty<SelectionOption>();
+                var holders = GetVisibleGridCardHolders(screen);
+                var valid = new HashSet<CardModel>(grid.SortedCards, ReferenceEqualityComparer.Instance);
+                if (holders.Count != grid.SortedCards.Count || valid.Count != holders.Count ||
+                    holders.Any(h => h.IsQueuedForDeletion() || h.CardModel == null ||
+                        !valid.Remove(h.CardModel) || h.GetSignalConnectionList(NCardHolder.SignalName.Pressed).Count == 0))
+                    return Array.Empty<SelectionOption>();
+                return holders.Select(h => new SelectionOption(h.CardModel!, h)).ToArray();
+            }
             return grid.SortedCards.Select(card => new SelectionOption(card, null)).ToArray();
         }
 
