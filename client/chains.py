@@ -1,9 +1,42 @@
 """Explicit single-player chains. No queued input, retries or arbitrary code."""
 
 import copy
+import json
 import re
 
 import step
+
+# Only these public, read-only resources may be predicted. Never mask hand,
+# actions, intents, or arbitrary frame fields. Equality remains exact.
+RESOURCES = {"front": str, "spear": list, "clocks": list}
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "条件字段重复")
+    return obj
+
+
+def tokens_for(command):
+    """Optional exact resource projection follows the guarded action as JSON."""
+    rest = command.partition(" ")[2].strip()
+    tokens = []
+    while rest:
+        pieces = rest.split(None, 1)
+        word = pieces[0]
+        rest = pieces[1] if len(pieces) == 2 else ""
+        name, guard = parse(word)
+        if rest.startswith("{"):
+            obj, end = json.JSONDecoder(object_pairs_hook=_unique).raw_decode(rest)
+            require(end == len(rest) or rest[end].isspace(), "面板条件后需要空格")
+            require(
+                obj and all(k in RESOURCES and type(v) is RESOURCES[k] for k, v in obj.items()),
+                "只接受 front 字符串、spear 或 clocks 列表",
+            )
+            guard.update(obj)
+            rest = rest[end:].lstrip()
+        tokens.append((name, guard))
+    return tokens
 
 
 def normal(obs):
@@ -43,13 +76,16 @@ def parse(token):
     guard = {}
     if sep:
         for part in tail.split(","):
-            m = re.fullmatch(r"(e|b|hp|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+)", part)
-            require(m and m[1] not in guard, "条件用 e=费用,b=盾,hp=血,t0=敌0血,s0=敌0盾")
-            guard[m[1]] = int(m[2])
+            m = re.fullmatch(r"(e|b|hp|out|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+|-[1-9]\d*|off)", part)
+            require(
+                m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
+                "条件用 e,b,hp,out,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
+            )
+            guard[m[1]] = None if m[2] == "off" else int(m[2])
     return name, guard
 
 
-def power_condition(raw, key, expected):
+def power_matches(raw, key):
     owner, name = key.split(".")
     if owner == "p":
         unit = raw["player"]
@@ -61,7 +97,14 @@ def power_condition(raw, key, expected):
     def normalized(label):
         return label.removeprefix("POWER.").removesuffix("_POWER").replace("_", "").lower()
 
-    found = [p for p in unit.get("powers") or [] if normalized(p["id"]) == normalized(name.upper())]
+    return [p for p in unit.get("powers") or [] if normalized(p["id"]) == normalized(name.upper())]
+
+
+def power_condition(raw, key, expected):
+    found = power_matches(raw, key)
+    if expected is None:
+        require(not found, f"{key} 仍存在")
+        return None
     require(
         len(found) == 1 and found[0].get("visible_amount", found[0].get("amount")) == expected,
         f"{key} 层数不符",
@@ -77,20 +120,138 @@ def matches(raw, guard):
         values[f"t{n}"] = enemy["hp"]
         values[f"s{n}"] = enemy["block"]
     for k, value in guard.items():
-        if "." in k:
+        if k == "out":
+            # Checked against the new pile entry in changed_as_planned.
+            continue
+        if k in RESOURCES:
+            require(k in raw and raw[k] == value, f"{k} 面板变化")
+        elif "." in k:
             power_condition(raw, k, value)
         else:
             require(values.get(k) == value, f"{k} 不符合预期")
 
 
-def changed_as_planned(before, after, args, guard=None, basic=False):
+def restored_cost(card, deck, landed):
+    """Accept a temporary discount expiring only on the newly played copy."""
+    if not landed or type(card.get("cost")) is not int or type(landed.get("cost")) is not int:
+        return False
+    if card["cost"] >= landed["cost"] or card.get("costs_x"):
+        return False
+    keys = ("id", "upgraded", "enchantment", "enchantment_amount", "costs_x", "type")
+    prices = {v.get("cost") for v in deck if all(v.get(k) == card.get(k) for k in keys)}
+    return prices == {landed["cost"]}
+
+
+def pile_note(expected, actual):
+    """Describe a public mismatch without loosening the equality check."""
+    if not isinstance(expected, list) or not isinstance(actual, list) or len(expected) != len(actual):
+        return ""
+    changes = [(a, b) for a, b in zip(expected, actual) if a != b]
+    if len(changes) != 1:
+        return ""
+    a, b = changes[0]
+    if (not isinstance(a, dict) or not isinstance(b, dict) or not a.get("id")
+            or a["id"] != b.get("id") or a.get("index") != b.get("index")):
+        return ""
+    name = str(a.get("name") or a["id"]).splitlines()[0][:20]
+    if a.get("upgraded") is False and b.get("upgraded") is True:
+        return f"（{name}已升级）"
+    if (type(a.get("cost")) is int and type(b.get("cost")) is int
+            and dict(a, cost=b["cost"]) == b):
+        return f"（{name}预期{a['cost']}费，实际{b['cost']}费）"
+    return ""
+
+
+def _same(expected, actual, reasons):
+    if expected == actual:
+        return True
+    if reasons is not None:
+        for field, label in (
+            ("hand", "手牌"),
+            ("enemies", "敌人"),
+            ("player", "自身"),
+            ("context", "回合或资源"),
+            ("front", "front"),
+            ("spear", "spear"),
+            ("clocks", "clocks"),
+            ("discard_pile", "弃牌堆"),
+            ("exhaust_pile", "消耗堆"),
+            ("draw_pile_count", "抽牌堆"),
+            ("draw_pile_public", "抽牌堆"),
+        ):
+            if expected.get(field) != actual.get(field) and label not in reasons:
+                if field in ("discard_pile", "exhaust_pile"):
+                    label += pile_note(expected.get(field), actual.get(field))
+                reasons.append(label)
+    return False
+
+
+def direct_debuffs(card, target, old, new, guard):
+    """Account only for exact, printed +Weak/+Vulnerable on a single surviving enemy."""
+    if (type(target) is not int or not 0 <= target < len(old.get("enemies", []))
+            or len(old["enemies"]) != len(new.get("enemies", []))
+            or card.get("target_type") != "AnyEnemy" or card.get("preview_unavailable")):
+        return {}
+    result = {}
+    for name in ("weak", "vulnerable"):
+        delta = (card.get("stats") or {}).get(name + "power")
+        key = f"t{target}.{name}"
+        if type(delta) is not int or delta <= 0 or any(
+                k.lower().replace("_", "") in (key, key+"power") for k in guard):
+            continue
+        start, finish = power_matches(old, key), power_matches(new, key)
+        if len(start) > 1 or len(finish) != 1:
+            continue
+        if any(p.get("id") != f"POWER.{name.upper()}_POWER" or type(p.get("amount")) is not int
+               or p["amount"] < 0 or p.get("visible_amount", p["amount"]) != p["amount"]
+               for p in start + finish):
+            continue
+        expected = (start[0]["amount"] if start else 0) + delta
+        if finish[0]["amount"] == expected:
+            result[key] = expected
+    return result
+
+
+def damage_preview_only(old, new, target):
+    """Vulnerable may increase the targeted damage. No other forecast may change."""
+    if old == new:
+        return True
+    if not isinstance(old, list) or not isinstance(new, list) or len(old) != len(new):
+        return False
+    for a, b in zip(old, new):
+        if a == b:
+            continue
+        if a.get("enemy_index") != target:
+            return False
+        x, y = (a.get("stats") or {}).get("damage"), (b.get("stats") or {}).get("damage")
+        if type(x) is not int or type(y) is not int or y < x or dict(a, stats=dict(a["stats"], damage=y)) != b:
+            return False
+    return True
+
+
+def changed_as_planned(before, after, args, guard=None, basic=False, reasons=None):
     """Match a public deterministic transition, including all untouched state."""
     if not advanced(before, after) or after["frame"]["screen"] != "COMBAT":
         return False
     r = copy.deepcopy(before["frame"]["raw"])
     actual = after["frame"]["raw"]
     guard = guard or {}
+    if not basic:
+        for key in RESOURCES.keys() & guard.keys():
+            if key not in r or type(r[key]) is not RESOURCES[key]:
+                return False
+            r[key] = guard[key]
     card = r["hand"].pop(args["card_index"])
+    stars = card.get("star_cost") or 0
+    if not basic and stars:
+        bank = r["context"].get("stars")
+        if type(stars) is not int or type(bank) is not int or not 0 < stars <= bank:
+            return False
+        r["context"]["stars"] -= stars
+    target = args.get("target_index")
+    auto = {} if basic else direct_debuffs(card, target, r, actual, guard)
+    if auto:
+        guard = {**guard, **auto}
     r["context"]["energy"] = guard.get("e", r["context"]["energy"] - card["cost"])
     if "hp" in guard:
         r["player"]["hp"] = guard["hp"]
@@ -106,10 +267,15 @@ def changed_as_planned(before, after, args, guard=None, basic=False):
             return False
         unit = r["player"] if owner == "p" else r["enemies"][int(owner[1:])]
         powers = unit.setdefault("powers", [])
+        if power is None:
+            old = power_matches(r, key)
+            if len(old) != 1:
+                return False
+            powers.remove(old[0])
+            continue
         idx = next((i for i, p in enumerate(powers) if p["id"] == power["id"]), len(powers))
         powers[idx : idx + 1] = [power]
     stats = card.get("stats") or {}
-    target = args.get("target_index")
     if not basic:
         stats = card.get("preview_stats") or stats
         if target is not None:
@@ -121,18 +287,32 @@ def changed_as_planned(before, after, args, guard=None, basic=False):
                 ),
                 stats,
             )
-    if target is not None:
-        e = r["enemies"][target]
-        hit = stats.get("damage", 0)
+    for i, e in enumerate(r["enemies"]):
+        # Non-targeted skills and collateral effects can change other enemies.
+        # Infer direct AOE only from an explicit all-enemies attack preview.
+        hit = stats.get("damage", 0) if i == target else 0
+        if (
+            not basic
+            and target is None
+            and card.get("target_type") == "AllEnemies"
+            and card.get("type") == "Attack"
+            and not card.get("preview_unavailable")
+        ):
+            preview = next(
+                (v.get("stats") for v in card.get("preview_by_target") or [] if v.get("enemy_index") == i),
+                None,
+            )
+            hit = (preview or card.get("preview_stats") or {}).get("damage", 0)
         if not isinstance(hit, int) or hit < 0:
             return False
         hits = (card.get("stats") or {}).get("hitcount", 1)
         if not isinstance(hits, int) or hits < 1:
             return False
         hit *= hits
-        e["hp"] = guard.get(f"t{target}", e["hp"] - max(0, hit - e["block"]))
-        e["block"] = guard.get(f"s{target}", max(0, e["block"] - hit))
-        if e["hp"] <= 0:
+        hp, shield = e["hp"], e["block"]
+        e["hp"] = guard.get(f"t{i}", hp - max(0, hit - shield))
+        e["block"] = guard.get(f"s{i}", max(0, shield - hit))
+        if e["hp"] <= 0 or e["hp"] > hp:
             return False
     block = stats.get("block", 0)
     if not isinstance(block, int):
@@ -148,6 +328,9 @@ def changed_as_planned(before, after, args, guard=None, basic=False):
             and not c.get("costs_x")
         ):
             c["can_play"] = False
+        if (not basic and stars and c.get("can_play") and type(c.get("star_cost")) is int
+                and not c.get("star_costs_x") and c["star_cost"] > r["context"]["stars"]):
+            c["can_play"] = False
     if not basic:
         # A counter tick is benign only if the rest of the frame also matches.
         for old, new in zip(r["player"].get("relics") or [], actual["player"].get("relics") or []):
@@ -156,6 +339,11 @@ def changed_as_planned(before, after, args, guard=None, basic=False):
                 old["counter"] += 1
         if buffs:
             for c, new in zip(r["hand"], actual.get("hand") or []):
+                if auto and len(buffs) == len(auto):
+                    if (f"t{target}.vulnerable" in auto and "preview_by_target" in c
+                            and damage_preview_only(c["preview_by_target"], new.get("preview_by_target"), target)):
+                        c["preview_by_target"] = new["preview_by_target"]
+                    continue
                 for key in ("preview_stats", "preview_by_target"):
                     if key in c and key in new:
                         c[key] = new[key]
@@ -166,15 +354,23 @@ def changed_as_planned(before, after, args, guard=None, basic=False):
                         if isinstance(b.get("damage"), int) and 0 <= b["damage"] <= (a.get("damage") or 0):
                             a["damage"] = b["damage"]
         if card.get("type") == "Power" and buffs:
-            return r == actual
+            return "out" not in guard and _same(r, actual, reasons)
     for key in ("preview_stats", "preview_by_target"):
         card.pop(key, None)
     pile = "discard_pile"
     if not basic and len(actual.get("exhaust_pile") or []) == len(r.get("exhaust_pile") or []) + 1:
         pile = "exhaust_pile"
+    if not basic:
+        dest = actual.get(pile) or []
+        if len(dest) != len(r[pile]) + 1:
+            return False
+        if "out" in guard:
+            card["cost"] = guard["out"]
+        elif restored_cost(card, r["player"].get("deck") or [], dest[-1]):
+            card["cost"] = dest[-1]["cost"]
     card.update(index=len(r[pile]), can_play=False)
     r[pile].append(card)
-    return r == actual
+    return _same(r, actual, reasons)
 
 
 def combat_plan(obs, stamp, tokens):
@@ -182,7 +378,12 @@ def combat_plan(obs, stamp, tokens):
     require(visible(step.public_view(obs)["frame"]["raw"]), "意图不明，单步操作")
     result, used = [], []
     for j, (name, guard) in enumerate(tokens):
+        require(j or "out" not in guard, "out 只能检查上一步离手的牌")
+        require(j or all(v is not None for v in guard.values()), "off 只能检查上一步移除的状态")
+        require(all(k in raw for k in RESOURCES.keys() & guard.keys()), "当前没有此面板")
         for key in guard:
+            if re.fullmatch(r"t\d+", key):
+                require(guard[key] > 0, "击杀后请重新观察")
             match = re.match(r"[ts](\d+)", key)
             require(not match or int(match[1]) < len(raw["enemies"]), "条件目标不在场")
         if name == "end":
@@ -206,8 +407,11 @@ def combat_plan(obs, stamp, tokens):
             require(
                 isinstance(card.get("cost"), int)
                 and card["cost"] >= 0
-                and not any(card.get(k) for k in ("costs_x", "star_costs_x", "star_cost", "shoot")),
-                "可变费用、星星或射击牌只放末步",
+                and not any(card.get(k) for k in ("costs_x", "star_costs_x", "shoot"))
+                and (not card.get("star_cost") or (
+                    type(card["star_cost"]) is int and type(raw["context"].get("stars")) is int
+                    and 0 < card["star_cost"] <= raw["context"]["stars"])),
+                "可变费用、星数不明或射击牌只放末步",
             )
         result.append((dict(args, card_index=idx - sum(u < idx for u in used)), guard))
         used.append(idx)
@@ -224,9 +428,7 @@ def combat_token(view, args, guard):
     require(
         r["context"]["energy"] == 0
         and not (r.get("combat_panels") or r.get("commands") or r.get("commands_unavailable"))
-        and all(
-            o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]
-        ),
+        and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
         "有费用或其他动作，请复核后单发 end",
     )
     require(not any(step.hand_effects(view)), "存在特殊状态或手牌提示，请单独决定结束")
@@ -266,6 +468,19 @@ def navigation(frame, token):
             require(not r.get("rewards") and not r.get("blocked_potion"), "仍有奖励，不能连发放弃")
             return one(frame, "ui_proceed_rewards")
         require(screen in ("CHEST", "REST", "SHOP", "EVENT") and len(frame["options"]) == 1, "需要重新选择")
+        if screen == "EVENT" and frame["options"][0]["command"]["action"] == "choose_option":
+            # After a card reward this may be the event's own Proceed button.
+            choices = r.get("options") or []
+            require(r.get("decision") == "event_choice" and len(choices) == 1
+                    and not r.get("rewards") and not r.get("blocked_potion"), "核对事件选项")
+            item = choices[0]
+            require(type(item.get("index")) is int and item["index"] >= 0
+                    and item.get("is_enabled", True) is True
+                    and {k: v for k, v in item.items() if k not in ("index", "title", "is_enabled")}
+                    == dict(text_key="PROCEED", description="", is_proceed=True, is_locked=False,
+                            will_kill_player=False, has_relic_preview=False),
+                    "请单独确认事件选项")
+            return one(frame, "choose_option", option_index=item["index"])
         return one(frame, "ui_proceed")
     if token in CHEST:
         require(screen == "CHEST" and len(frame["options"]) == 1, "宝箱需要重新选择")
@@ -310,13 +525,45 @@ def navigation_plan(obs, stamp, names):
     return names
 
 
+def pending_map(before, after, option, following):
+    """Only proceed_rewards_only always returns pending, even after a clean transition."""
+    if not MAP.fullmatch(following) or option["command"]["action"] != "ui_proceed_rewards":
+        return False
+    a, b = before["frame"], after["frame"]
+    if a["screen"] != "REWARD" or b["screen"] != "MAP" or not advanced(before, after):
+        return False
+    x, y = a["raw"], b["raw"]
+    if x.get("decision") != "navigation" or y.get("decision") != "map_select":
+        return False
+    if any(r.get("rewards") or r.get("blocked_potion") for r in (x, y)):
+        return False
+    if any(o["command"]["action"] != "select_map_node" for o in b["options"]):
+        return False
+    context = x.get("context") or {}
+    if not x.get("player") or context.get("act") is None or context.get("floor") is None:
+        return False
+    # Preserve even boss transitions within a single act. Allow only the UI to change.
+    def shared(raw):
+        ui = ("decision", "choices", "map", "rewards", "blocked_potion")
+        return {k: v for k, v in raw.items() if k not in ui}
+
+    if shared(x) != shared(y):
+        return False
+    try:
+        navigation(b, following)
+    except (ValueError, KeyError, TypeError, IndexError):
+        return False
+    return True
+
+
 def select_plan(raw, names):
     require(raw.get("decision") == "card_select" and raw.get("selection_context"), "非多选画面")
     slots = []
     for name in names:
         m = PICK.fullmatch(name)
         if not m:
-            require(name == "confirm" and len(slots) == len(names) - 1, "确认只能放在最后")
+            require(name == "confirm" and len(slots) == len(names) - 1,
+                    "选牌链只用 c编号，可在末尾加 confirm。单选用 card:编号:牌名")
             slots.append(None)
             continue
         i = int(m[1])
@@ -335,8 +582,41 @@ def select_plan(raw, names):
     return slots
 
 
-def select_token(frame, first, chosen, slot):
+def planned_picker(first, chosen):
+    """Expected public state of an optional combat picker after an explicit selection."""
+    src = first.get("selection_context") or {}
+    if (not chosen or not first.get("can_skip") or not first.get("can_confirm")
+            or first.get("min_select") != 0 or first.get("selected_count") != 0
+            or first.get("selected_indices") or src.get("purpose") != "combat_choice"
+            or src.get("provenance") != "gui_selector" or not src.get("in_combat")
+            or src.get("source_zone") not in ("hand", "deck")
+            or not src.get("can_skip") or src.get("min_select") != 0
+            or src.get("max_select") != first.get("max_select")):
+        return None
+    result = dict(first, can_skip=False, selected_count=len(chosen),
+                  selection_context=dict(src, can_skip=False))
+    if src["source_zone"] == "deck":
+        result["selected_indices"] = sorted(chosen)
+    else:
+        left = [c for i,c in enumerate(first["cards"]) if i not in chosen]
+        result["cards"] = [dict(c, index=i) for i,c in enumerate(left)]
+    return result
+
+
+def planned_sequence(first, plan):
+    # Filling an optional hand picker can submit the selection itself. Never add a click.
+    return plan[-1] is None or (
+        first.get("can_skip") and first.get("min_select") == 0
+        and first.get("max_select") == len(plan)
+        and (first.get("selection_context") or {}).get("source_zone") == "hand")
+
+
+def select_token(frame, first, chosen, slot, planned=False):
     r = frame["raw"]
+    if (planned and chosen and first.get("can_skip")
+            and (not r.get("can_skip") or r.get("selection_context") != first.get("selection_context"))):
+        require(r == planned_picker(first, chosen), "待确认的选牌状态不符")
+        first = dict(first, selection_context=r["selection_context"])
     require(
         frame["screen"] == "CARD_SELECTION"
         and r.get("decision") == "card_select"
@@ -356,9 +636,7 @@ def select_token(frame, first, chosen, slot):
         )
         index = slot
     else:
-        left = [
-            dict(c, index=i) for i, c in enumerate(c for j, c in enumerate(original) if j not in chosen)
-        ]
+        left = [dict(c, index=i) for i, c in enumerate(c for j, c in enumerate(original) if j not in chosen)]
         require(left == cards, "候选重排或身份变化")
         index = None if slot is None else slot - sum(i < slot for i in chosen)
     if slot is None:
@@ -367,9 +645,48 @@ def select_token(frame, first, chosen, slot):
     return f"card:{index}:{original[slot]['id']}"
 
 
+def pending_pick(before, after, option, first, plan, submitted):
+    """Require the same picker, the exact planned changes and a unique next command."""
+    if (not advanced(before, after) or after["frame"]["screen"] != "CARD_SELECTION"
+            or option["command"]["action"] != "select_cards"):
+        return False
+    a, b = before["frame"]["raw"], after["frame"]["raw"]
+    if planned_sequence(first, plan):
+        # Only allow the exact skip transition and the planned changes from the first frame.
+        if b != planned_picker(first, plan[:submitted]):
+            return False
+        try:
+            token = select_token(after["frame"], first, plan[:submitted], plan[submitted], True)
+            step.resolve(after, step.key(after), token)
+        except (ValueError, KeyError, TypeError, IndexError):
+            return False
+        return True
+    source = a.get("selection_context") or {}
+    if (len(plan) != 2 or submitted != 1 or a.get("selected_count", 0)
+            or a.get("min_select") != 2 or a.get("max_select") != 2 or a.get("can_skip")
+            or source.get("purpose") != "combat_choice" or source.get("source_zone") != "hand"):
+        return False
+    index = (option["command"].get("args") or {}).get("indices")
+    if not isinstance(index, str) or not index.isdecimal() or int(index) >= len(a["cards"]):
+        return False
+    if a.get("selected_indices") or b.get("selected_indices") or a.get("can_confirm") or b.get("can_confirm"):
+        return False
+    left = [c for j, c in enumerate(a["cards"]) if j != int(index)]
+    expected = dict(a, selected_count=a.get("selected_count", 0)+1,
+                    cards=[dict(c, index=i) for i,c in enumerate(left)])
+    if expected != b or not 0 < expected["selected_count"] < a["max_select"]:
+        return False
+    try:
+        token = select_token(after["frame"], first, plan[:submitted], plan[submitted])
+        step.resolve(after, step.key(after), token)
+    except (ValueError, KeyError, TypeError, IndexError):
+        return False
+    return True
+
+
 def run(api, obs, stamp, command, hide=False):
     """Validate the entire syntax first, then resolve one action per fresh observation."""
-    tokens = [parse(t) for t in command.split()[1:]]
+    tokens = tokens_for(command)
     require(2 <= len(tokens) <= 12, "chain 需要 2~12 个明确动作")
     require(normal(obs) and stamp == step.key(obs), "首帧不可用或已变化")
     first = obs["frame"]
@@ -380,7 +697,7 @@ def run(api, obs, stamp, command, hide=False):
         require(not hide, "隐藏意图时单步操作")
         plan = combat_plan(obs, stamp, tokens)
     else:
-        require(not any(g for _, g in tokens), "仅战斗支持数值条件")
+        require(not any(g for _, g in tokens), "仅战斗支持结算条件")
         plan = select_plan(first["raw"], names) if selection else navigation_plan(obs, stamp, names)
     submitted = 0
     for i, item in enumerate(plan):
@@ -390,7 +707,8 @@ def run(api, obs, stamp, command, hide=False):
                 args, guard = item
                 token = combat_token(view, args, guard)
             elif selection:
-                token = select_token(view["frame"], first["raw"], plan[:i], item)
+                token = select_token(view["frame"], first["raw"], plan[:i], item,
+                                     planned_sequence(first["raw"], plan))
             else:
                 if item in REWARDS and first["screen"] == "REWARD":
                     require(reward_id(first, item) == reward_id(view["frame"], item), "奖励内容变化")
@@ -404,6 +722,18 @@ def run(api, obs, stamp, command, hide=False):
             status = api.apply(obs, option)
             submitted += 1
             obs = api.get(ready=True)
+            if (
+                status == "pending"
+                and submitted < len(plan)
+                and ((item == "next" and pending_map(view, obs, option, names[submitted]))
+                     or (selection and pending_pick(view, obs, option, first["raw"], plan, submitted)))
+            ):
+                # Ready already requires a stable frame. Confirm once without waiting
+                # through another transition. Never retry the click or rewrite its log.
+                stable_stamp = step.key(obs)
+                obs = api.get(ready=False)
+                if normal(obs) and step.key(obs) == stable_stamp:
+                    status = "completed"
         except (OSError, RuntimeError) as exc:
             raise RuntimeError(f"第{i+1}/{len(plan)}步回执或观察异常，核对记录 · {exc}") from exc
         receipt = f"已提交{submitted}/{len(plan)}"
@@ -415,8 +745,18 @@ def run(api, obs, stamp, command, hide=False):
             return obs, "completed"
         after = step.public_view(obs, hide)
         if combat:
-            if not changed_as_planned(view, after, args, tokens[i + 1][1]):
-                return obs, receipt + " 战斗结算变化"
+            reasons = []
+            if not changed_as_planned(view, after, args, tokens[i + 1][1], reasons=reasons):
+                suffix = " · " + "、".join(reasons[:3]) if reasons else ""
+                return obs, receipt + " 战斗结算变化" + suffix
+            raw = view["frame"]["raw"]
+            if (
+                len(raw["enemies"]) > 1
+                and raw["hand"][args["card_index"]].get("target_type") == "AllEnemies"
+                and any(a and "target_index" in a for a, _ in plan[submitted:])
+                and not all(f"t{j}" in tokens[submitted][1] for j in range(len(raw["enemies"])))
+            ):
+                return obs, receipt + " 群攻后请复核后续单体目标"
         else:
             old = view["frame"]["raw"].get("context") or {}
             new = after["frame"]["raw"].get("context") or {}

@@ -1,0 +1,206 @@
+"""Regression coverage for explicit navigation, stable partial picks, read-only queries."""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_chains import Recorded, option, run, screen
+from test_quick import Fake, capture, quick, state, step, brief
+
+
+class Partial(Recorded):
+    def __init__(self, *frames, drift=False):
+        super().__init__(*frames)
+        self.checks = 0
+        self.drift = drift
+
+    def apply(self, obs, option):
+        super().apply(obs, option)
+        return "pending" if len(self.calls)==1 else "completed"
+
+    def get(self, ready=True):
+        obs = super().get(ready)
+        if not ready:
+            self.checks += 1
+            if self.drift:
+                obs["control"]["revision"] += 1
+        return obs
+
+
+def picker(names, selected):
+    return screen("CARD_SELECTION","card_select",
+        [option("select_cards", indices=str(i)) for i in range(len(names))],
+        cards=[dict(id=name,index=i,name=name) for i,name in enumerate(names)],
+        selected_count=selected, min_select=2, max_select=2, can_confirm=False,
+        selection_context=dict(purpose="combat_choice",source_zone="hand"),
+        player=dict(hp=37))
+
+
+def optional_picker(names, chosen=(), zone="hand"):
+    frame = picker(names, len(chosen))
+    f = frame["frame"]
+    f["options"].append(option("confirm_selection"))
+    r = f["raw"]
+    r.update(min_select=0, max_select=5, can_skip=not chosen, can_confirm=True)
+    r["selection_context"].update(source_zone=zone, in_combat=True, provenance="gui_selector",
+                                  min_select=0, max_select=5, can_skip=not chosen)
+    if zone == "deck":
+        r["selected_indices"] = list(chosen)
+    return frame
+
+
+def proceed():
+    event = screen("EVENT","event_choice",[option("choose_option",option_index=0)])
+    event["frame"]["raw"]["options"] = [dict(index=0, title="Proceed",text_key="PROCEED",description="",
+                                is_locked=False,is_proceed=True,will_kill_player=False,
+                                has_relic_preview=False)]
+    return event
+
+
+def nav():
+    return screen("MAP","map_select",[option("select_map_node",row=4,col=1)],
+                  choices=[dict(row=4,col=1,type="Monster")])
+
+
+class TestFollowups(unittest.TestCase):
+    def test_card_query_keeps_distinct_previews(self):
+        obs=state()
+        c=obs["frame"]["raw"]["hand"][0]
+        c.update(description="造成{Damage}伤害", stats={"damage":6},
+                 preview_stats={"damage":4.2}, keywords=[],
+                 preview_by_target=[dict(enemy_index=i, stats=dict(damage=d))
+                                    for i,d in enumerate([4,0,4])])
+        view=step.public_view(obs)
+        text=capture(brief.inspect,view,"card h0")
+        for key in ("目标0,2", "目标1", "4.2", '"damage":0', '"damage":6'):
+            self.assertIn(key,text)
+        self.assertNotIn("preview_by_target", text)
+        detail=capture(brief.inspect,view,"detail h0")
+        self.assertIn(c["id"],detail)
+        self.assertIn("preview_by_target",detail)
+        obs["frame"]["raw"]["enemies"][0]["intent_hidden"]=True
+        for cmd in ("card h0","detail h0"):
+            self.assertNotIn("4.2", capture(brief.inspect, step.public_view(obs),cmd))
+
+    def test_card_query_fallback(self):
+        obs=state()
+        card=obs["frame"]["raw"]["hand"][0]
+        self.assertIn(card["id"], capture(brief.inspect,obs,"card h0"))
+        card.update(description="Some description",preview_by_target=[dict(enemy_index=1,kind="special")])
+        self.assertIn("special", capture(brief.inspect,obs,"card h0"))
+
+    def test_two_picks_with_duplicate(self):
+        api = Partial(picker("AABC",0),picker("ABC",1),nav())
+        self.assertEqual(run(api,"chain c0 c1"),"completed")
+        self.assertEqual(api.checks,1)
+        self.assertEqual([c["args"]["indices"] for c in api.calls],["0","0"])
+
+    def test_wrong_removal(self):
+        for current in [picker("AAC",1),picker("ABC",0),picker("ACB",1),picker("AABC",1)]:
+            api = Partial(picker("AABC",0),current,nav())
+            self.assertIn("pending",run(api,"chain c0 c1"))
+            self.assertEqual(len(api.calls),1)
+
+    def test_changed_source_or_hp(self):
+        for change in [dict(selection_context=dict(purpose="remove")),dict(player=dict(hp=23)),
+                       dict(can_confirm=True),dict(selected_indices=[0]),dict(max_select=3)]:
+            b=picker("ABC",1)
+            b["frame"]["raw"].update(change)
+            api=Partial(picker("AABC",0),b,nav())
+            self.assertIn("pending",run(api,"chain c0 c1"))
+            self.assertEqual(len(api.calls),1)
+
+    def test_revision_drift(self):
+        api=Partial(picker("AABC",0),picker("ABC",1),nav(),drift=True)
+        self.assertIn("pending",run(api,"chain c0 c1"))
+        self.assertEqual(len(api.calls),1)
+        self.assertEqual(api.checks,1)
+
+    def test_larger_or_optional_selection_stops(self):
+        for changes in [dict(min_select=3,max_select=3), dict(min_select=1), dict(can_skip=True)]:
+            a,b=picker("AABC",0),picker("ABC",1)
+            for f in (a,b):
+                f["frame"]["raw"].update(changes)
+            api=Partial(a,b,nav())
+            cmd="chain c0 c1 c2" if changes.get("max_select")==3 else "chain c0 c1"
+            self.assertIn("pending",run(api,cmd))
+            self.assertEqual(api.checks,0)
+            self.assertEqual(len(api.calls),1)
+
+    def test_confirm_after_exact_removal(self):
+        api = Recorded(optional_picker("ABCD"), optional_picker("ACD",[1]),
+                       optional_picker("AC",[1,3]), nav(), status="pending")
+        self.assertIn("3/3",run(api,"chain c1 c3 confirm"))
+        self.assertEqual([c["args"].get("indices") for c in api.calls],["1","2",None])
+        self.assertEqual(api.calls[-1]["action"], "confirm_selection")
+
+    def test_confirm_after_exact_marks(self):
+        for status in ("completed", "pending"):
+            api = Recorded(optional_picker("ABCD",zone="deck"),
+                           optional_picker("ABCD",[2],"deck"),nav(),status=status)
+            run(api,"chain c2 confirm")
+            self.assertEqual(api.calls[-1]["action"], "confirm_selection")
+            self.assertEqual(len(api.calls), 2)
+
+    def test_picker_drift_cannot_confirm(self):
+        for update in (dict(can_confirm=False), dict(selected_count=0), dict(max_select=4),
+                       dict(player={"hp":36}), dict(selected_indices=[1]), dict(can_skip=True)):
+            b = optional_picker("AC",[1])
+            b["frame"]["raw"].update(update)
+            api = Partial(optional_picker("ABC"),b,nav())
+            self.assertIn("pending", run(api, "chain c1 confirm"))
+            self.assertEqual(len(api.calls),1)
+        api = Partial(optional_picker("ABC"),optional_picker("AC",[1]),nav(),drift=True)
+        self.assertIn("pending", run(api,"chain c1 confirm"))
+        self.assertEqual(len(api.calls),1)
+
+    def test_full_optional_hand_never_adds_confirm(self):
+        frames = [optional_picker("ABCD"), optional_picker("ACD",[1]),
+                  optional_picker("AC",[1,3])]
+        for obs in frames:
+            r = obs["frame"]["raw"]
+            r["max_select"] = r["selection_context"]["max_select"] = 3
+        api = Recorded(*frames, nav(), status="pending")
+        self.assertIn("3/3",run(api,"chain c1 c3 c0"))
+        self.assertEqual([c["args"]["indices"] for c in api.calls],["1","2","0"])
+        api = Partial(*frames,nav())
+        self.assertIn("pending",run(api,"chain c1 c3"))
+        self.assertEqual(len(api.calls),1)
+
+    def test_picker_needs_explicit_plan(self):
+        for zone in ("hand","deck","discard"):
+            api = Partial(optional_picker("ABC", zone=zone),
+                          optional_picker("ABC" if zone=="deck" else "AC",[1],zone),nav())
+            run(api,"chain c1 c2" if zone != "discard" else "chain c1 confirm")
+            self.assertEqual(len(api.calls),1)
+
+    def test_proceed_only_when_explicit(self):
+        api=Recorded(proceed(),nav(),nav())
+        self.assertEqual(run(api,"chain next map:4:1:Monster"),"completed")
+        self.assertEqual(len(api.calls),2)
+        for change in [dict(is_proceed=False),dict(cost=1),dict(will_kill_player=True),
+                       dict(text_key="OPTION"),dict(is_locked=True),dict(description="take damage"),
+                       dict(has_relic_preview=True),dict(index=1)]:
+            first=proceed()
+            first["frame"]["raw"]["options"][0].update(change)
+            api=Recorded(first,nav(),nav())
+            with self.assertRaises(ValueError):
+                run(api,"chain next map:4:1:Monster")
+            self.assertFalse(api.calls)
+
+    def test_inspect_failure_does_not_issue_or_renew_stamp(self):
+        api=Fake()
+        c=quick.Console(api)
+        with self.assertRaises(ValueError):
+            c.handle("card h77")
+        self.assertIsNone(c.stamp)
+        capture(c.handle,"brief")
+        stamp=c.stamp
+        text=capture(c.handle,"look card h77 | card h0")
+        self.assertIn("查询失败",text)
+        self.assertIn("防御",text)
+        self.assertEqual(stamp,c.stamp)
+        self.assertFalse(api.calls)
+        api.current["control"]["revision"]+=1
+        self.assertIn("未提交",capture(c.handle,"1"))
+        self.assertFalse(api.calls)

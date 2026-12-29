@@ -14,7 +14,10 @@ pid = HERE.joinpath("pid.txt").read_text().strip()
 connection = Path(os.environ["LOCALAPPDATA"]) / "Sts2ModelPlayer" / f"connection-{pid}.json"
 config = json.loads(connection.read_bytes())
 url = config["url"].rstrip("/")
-if url != "http://127.0.0.1:18276" or str(config["pid"]) != pid:
+session_path = HERE / "session.json"
+port = json.loads(session_path.read_bytes()).get("bridge_port", 18276) if session_path.exists() else 18276
+if (type(port) is not int or not 1024 <= port <= 65535
+        or url != f"http://127.0.0.1:{port}" or str(config["pid"]) != pid):
     raise ValueError("Unexpected local endpoint or session PID")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

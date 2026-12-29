@@ -8,11 +8,19 @@ import recap
 import step
 
 HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles
-查 card h0 c1 d2 p0 r0 a0 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
+查 card h0 c1 d2 p0 r0 a0 / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
+简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
+核 状态同前仅指本回合该单位的状态列表不变。brief 展开
 连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/t0/s0（费用/盾/血/敌0血/敌0盾）
+验 chain 4 7?out=1,t0.Weak=off · 上张离手后费用、状态消失。resources 看公开面板，预期全文放在下一动作之后，如 chain 4 7 {"clocks":[]}
 奖 chain gold potion relic card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
-查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。"""
+选 c 编号取首屏，只有计划好选哪几张并确认时才写末尾 confirm。中断按新屏重看，不重发。
+图 空奖励页 next 接预选地图时自动复核，建议写明类型 map:3:4:RestSite。换幕或换首领时停下。
+战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
+查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
+收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。
+读 --reward-text 普通卡奖直接列牌文，最多五张。复杂选择仍看菜单并用 card c0 c1 查。"""
 BASIC = re.compile(r"CARD\.(STRIKE|DEFEND)_(IRONCLAD|SILENT|DEFECT|REGENT|NECROBINDER|FOOL)")
 
 
@@ -49,6 +57,11 @@ def plan(obs, stamp, tokens):
 
 def expected(before, after, args):
     return chains.changed_as_planned(before, after, args, basic=True)
+
+
+def settled_stop(status):
+    """Only shorten stops after a completed action with a fresh, ready combat screen."""
+    return re.fullmatch(r"(已提交\d+/\d+) 战斗结算变化(?: · (.+))?", status or "")
 
 
 def submit(api, obs, stamp, command, hide=False):
@@ -88,11 +101,13 @@ def submit(api, obs, stamp, command, hide=False):
 
 
 class Console:
-    def __init__(self, api, hide=False):
+    def __init__(self, api, hide=False, reward_text=False):
         self.api = api
         self.hide = hide
+        self.reward_text = reward_text
         self.stamp = None
         self.room = None
+        self.previous = None
 
     def handle(self, command, explicit=None):
         if command == "help":
@@ -101,6 +116,9 @@ class Console:
         obs = self.api.get(ready=True)
         view = step.public_view(obs, self.hide)
         stamp = step.key(obs)
+        prior = self.previous
+        self.previous = None
+        status = None
         action = (command.isdecimal() or command == "end" or
                   command.startswith(("seq ", "chain ", "card:")))
         if action:
@@ -118,7 +136,9 @@ class Console:
                     # Never retry, even if the last action timed out after submission.
                     obs = self.api.get(ready=True)
                     status = "已重新观察"
-                if status != "completed":
+                if stop := settled_stop(status):
+                    print(stop[1], stop[2] or "结算变化", "勿重发")
+                elif status != "completed":
                     print(status, "核对当前画面，勿重发")
                 view = step.public_view(obs, self.hide)
                 stamp = step.key(obs)
@@ -127,19 +147,25 @@ class Console:
         elif command.startswith(("note ", "mark ")):
             recap.annotate(command, view)
             if self.stamp == stamp:
+                self.previous = prior
                 return
         elif command == "resume":
             recap.resume(view)
         elif command != "brief":
-            if command.startswith("look "):
-                queries = [q.strip() for q in command[5:].split("|")]
-                if not all(queries) or len(queries) > 8:
-                    raise ValueError("look 用 | 分隔 1~8 个查询")
-                for query in queries:
+            queries = ([q.strip() for q in command[5:].split("|")]
+                       if command.startswith("look ") else [command])
+            if not all(queries) or len(queries) > 8:
+                raise ValueError("look 用 | 分隔 1~8 个查询")
+            for query in queries:
+                try:
                     brief.inspect(view, query)
-            else:
-                brief.inspect(view, command)
+                except ValueError as exc:
+                    # A bad slot in a read-only query must never sign an unseen frame.
+                    if self.stamp != stamp or not view["control"]["ready"]:
+                        raise
+                    print("查询失败", str(exc)[:120])
             if self.stamp is None or self.stamp == stamp:
+                self.previous = prior
                 return
             print("状态变化")
         boss = brief.lineup(view)
@@ -148,9 +174,22 @@ class Console:
         ctx, p = raw.get("context") or {}, raw.get("player") or {}
         room = (view["control"]["session"], frame["screen"], ctx.get("act"), ctx.get("floor"),
                 p.get("max_hp"), p.get("gold"), boss)
-        short = (room == self.room and frame["screen"] == "COMBAT" and action
-                 and not command.split()[-1].startswith("end") and view["control"]["ready"])
-        brief.overview(view, not short or "?" in boss, short)
+        ready = view["control"]["ready"] and frame.get("reason") in (None, "decision_available")
+        dense = (ready and action and explicit is None
+                 and (status == "completed" or bool(settled_stop(status))))
+        same_act = (self.room and room[0] == self.room[0] and room[2] == self.room[2]
+                    and boss == self.room[-1])
+        show_boss = (not dense or not same_act or "?" in boss or frame["screen"] == "MAP"
+                     or (ctx.get("act") == 3 and (frame["screen"] in ("SHOP", "REST", "EVENT")
+                                                  or raw.get("decision") == "card_reward"))
+                     or (frame["screen"] == "COMBAT" and room != self.room))
+        same_turn = (dense and room == self.room and frame["screen"] == "COMBAT" and prior is not None
+                     and ctx.get("round") is not None and ctx["round"] == (prior.get("context") or {}).get("round")
+                     and not command.split()[-1].startswith("end"))
+        brief.overview(view, show_boss, same_turn, dense=dense, previous=prior if same_turn else None,
+                       reward_text=self.reward_text)
+        if ready and frame["screen"] == "COMBAT":
+            self.previous = raw
         self.room = room
         self.stamp = stamp if obs["control"]["ready"] else None
 
@@ -160,6 +199,7 @@ def main():
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--hide-intents", action="store_true")
     cli.add_argument("--loop", action="store_true")
+    cli.add_argument("--reward-text", action="store_true", help="普通卡奖到达时同时显示牌文")
     cli.add_argument("--stamp")
     cli.add_argument("command", nargs="*")
     args = cli.parse_args()
@@ -169,7 +209,11 @@ def main():
         print(HELP)
         return
     import play
-    console = Console(play, args.hide_intents)
+    if args.loop:
+        print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
+        print("两步已选定用 chain 1 3（同屏菜单号）或 chain gold card。抽牌放最后。中断按新菜单重选，勿重发。")
+        print("输出未齐可单独发 . 收尾，等上条结束符。· 仅表示控制台已读到点号。")
+    console = Console(play, args.hide_intents, args.reward_text)
     command = " ".join(args.command) or "brief"
     while True:
         try:
@@ -186,6 +230,11 @@ def main():
         print("§", flush=True)
         try:
             command = input().strip() or "brief"
+            # A delayed read can be collected without another observation. Keep
+            # exactly one § per real command, even if several dots were queued.
+            while command == ".":
+                print("·", flush=True)
+                command = input().strip() or "brief"
         except EOFError:
             return
         if command == "quit":

@@ -1,20 +1,27 @@
 """Short single-player displays. All renderers take step.public_view, never a live client."""
 from collections import Counter, defaultdict
 import json
+import re
 
 import g
 import step
+import chains
 
 
 def compact(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def item(card):
+def item(card, dense=False):
     tag = card.get("enchantment") or ""
+    if dense and tag.startswith("ENCHANTMENT."):
+        tag = "附" + tag.removeprefix("ENCHANTMENT.")
     if tag and card.get("enchantment_amount") is not None:
         tag += str(card["enchantment_amount"])
-    return f"{g.card_label(card)}@{g.card_cost(card)}{tag}" + ("↗" if card.get("shoot") else "")
+    cost = g.card_cost(card)
+    if dense:
+        cost = cost.replace(" + ", "+")
+    return f"{g.card_label(card)}@{cost}{tag}" + ("↗" if card.get("shoot") else "")
 
 
 def intent(enemy):
@@ -38,14 +45,23 @@ def lineup(view):
     return step.boss_line(view) if ctx else ""
 
 
-def header(frame, short=False):
+def header(frame, short=False, drinks=None, dense=False):
     raw = frame.get("raw") or {}
     ctx, p = raw.get("context") or {}, raw.get("player") or {}
-    potions = " ".join(f"{v.get('index','?')}{g.label(v).removesuffix('_POTION')}" for v in p.get("potions") or [])
+    if frame["screen"] == "SPHERE" and not ctx and not p:
+        return (f"SPHERE {raw.get('size','?')} 工具{raw.get('tool','?')} "
+                f"剩{raw.get('left','?')} 次，未提供格子内容")
+    potions = " ".join(f"{v.get('index','?')}{g.label(v).removesuffix('_POTION')}"
+                       + (slots(drinks.get(v.get('index'), [])) if drinks is not None else "")
+                       for v in p.get("potions") or [])
     if short:
         return (f"{p.get('hp','?')}R{ctx.get('round','?')}E{ctx.get('energy','?')}"
                 f"B{p.get('block','?')}D{raw.get('draw_pile_count','?')} 药{potions or '-'}")
     screen = frame["screen"]
+    if dense and screen != "COMBAT":
+        title = {"CARD_SELECTION": "选牌", "REWARD": "奖励"}.get(screen, screen)
+        return (f"F{ctx.get('floor','?')}{title} {p.get('hp','?')}/{p.get('max_hp','?')}"
+                f" ${p.get('gold','?')} 药{potions or '-'}")
     title = (f"R{ctx.get('round','?')} E{ctx.get('energy','?')} B{p.get('block','?')} "
              f"D{raw.get('draw_pile_count','?')}" if screen == "COMBAT" else screen)
     return (f"F{ctx.get('floor','?')} {title} HP{p.get('hp','?')}/{p.get('max_hp','?')} "
@@ -64,14 +80,85 @@ ACTIONS = {"buy_card": ("购牌", "card_index"), "buy_relic": ("购遗物", "rel
            "ui_claim_reward": ("领", "reward_index"), "choose_option": ("选", "option_index")}
 
 
-def menu(frame):
+def slots(options, slot=None):
+    """Only compress consecutive pairs. Never infer a missing target."""
+    if slot is not None and len(options) == 1:
+        menu_id, arrow, target_id = options[0].partition("→")
+        if menu_id == str(slot):
+            return "=" + arrow + target_id
+    if len(options) >= 3:
+        pairs = [re.fullmatch(r"(\d+)→(\d+)", token) for token in options]
+        if all(pairs):
+            a, b = map(int, pairs[0].groups())
+            if all(token == f"{a+i}→{b+i}" for i, token in enumerate(options)):
+                last = len(options) - 1
+                return f"[{a}-{a+last}→{b}-{b+last}]"
+    return "[" + (",".join(options) or "-") + "]"
+
+
+def scry_menu(options):
+    """Group contiguous menus by x without filling gaps or sorting the original list."""
+    spans = []
+    for i, opt in enumerate(options):
+        c = opt["command"]
+        a = c.get("args") or {}
+        if (c.get("action") != "scry" or set(a) != {"x","y"}
+                or not all(type(v) is int and v >= 0 for v in a.values())):
+            return None
+        x,y = a["x"],a["y"]
+        if spans and x == spans[-1][1] and y == spans[-1][3]+1:
+            spans[-1][3] = y
+        else:
+            spans.append([i,x,y,y])
+    def interval(a,b):
+        return str(a) if a == b else f"{a}-{b}"
+    return "探查 菜单=x,y 按序对应\n" + " ".join(
+        f"{interval(i,i+b-a)}={x},{interval(a,b)}" for i,x,a,b in spans)
+
+
+SHOP = {"buy_card": ("cards", "购牌"), "buy_relic": ("relics", "购遗物"),
+        "buy_potion": ("potions", "购药")}
+
+
+def shop_menus(frame):
+    """Join on inventory index, never on filtered display order or an owned potion slot."""
+    raw = frame["raw"]
+    buy = {}
+    for action,(group,_) in SHOP.items():
+        for entry in raw.get(group) or []:
+            if not entry.get("is_stocked"):
+                continue
+            index = entry.get("index")
+            if type(index) is not int or index < 0 or (action,index) in buy:
+                return None
+            buy[action,index] = None
+    for i,opt in enumerate(frame["options"]):
+        cmd = opt["command"]
+        action, args = cmd["action"],cmd.get("args") or {}
+        if action not in SHOP:
+            continue
+        field = ACTIONS[action][1]
+        index = args.get(field)
+        if (set(args) != {field} or type(index) is not int or (action,index) not in buy
+                or buy[action,index] is not None or (action=="buy_potion" and raw.get("shop_potions_full"))):
+            return None
+        buy[action,index] = i
+    return buy if any(i is not None for i in buy.values()) else None
+
+
+def menu(frame, drinks=None, purchases=None):
     """Fold play/selection options into the corresponding slots, preserving menu IDs."""
     raw = frame.get("raw") or {}
     hand, cards = raw.get("hand") or [], raw.get("cards") or []
     plays, picks, other = defaultdict(list), set(), []
+    if frame["screen"] == "SPHERE" and frame["options"]:
+        if grid := scry_menu(frame["options"]):
+            return plays, picks, grid
     for i, opt in enumerate(frame["options"]):
         cmd = opt["command"]
         action, args = cmd["action"], cmd.get("args") or {}
+        if purchases is not None and action in SHOP:
+            continue
         slot = args.get("card_index")
         if (action == "play_card" and frame["screen"] == "COMBAT" and
                 isinstance(slot, int) and 0 <= slot < len(hand) and
@@ -85,6 +172,11 @@ def menu(frame):
                 continue
         if action == "end_turn":
             other.append("end")
+            continue
+        if (drinks is not None and action == "use_potion"
+                and args.keys() <= {"potion_index", "target_index"}
+                and args.get("potion_index") in drinks):
+            drinks[args["potion_index"]].append(f"{i}{target(args)}")
             continue
         if action in ACTIONS and set(args) == {ACTIONS[action][1]}:
             prefix, key = ACTIONS[action]
@@ -114,63 +206,126 @@ def menu(frame):
     return plays, picks, " ".join(other)
 
 
-def buffs(unit):
-    return " ".join(f"{g.label(v).removesuffix('_POWER')}{g.power_value(v)}"
-                    for v in unit.get("powers") or [])
+SHORT_POWERS = {"STRENGTH": "力", "DEXTERITY": "敏", "VULNERABLE": "易伤",
+                "WEAK": "虚弱", "FRAIL": "脆弱", "THORNS": "荆棘", "ARTIFACT": "人工制品"}
 
 
-def combat(view, plays):
+def buffs(unit, previous=None, dense=False):
+    powers = unit.get("powers") or []
+    def label(v):
+        name = g.label(v).removesuffix("_POWER")
+        if dense and v.get("id") == f"POWER.{name}_POWER":
+            name = SHORT_POWERS.get(name, name)
+        return name + ("×" if name[-1:].isdigit() else "")
+    text = " ".join(f"{label(v)}{g.power_value(v)}" for v in powers)
+    if (previous and len(text) >= 14 and unit.get("id") and unit["id"] == previous.get("id")
+            and powers == previous.get("powers")):
+        return "状态同前"
+    return text
+
+
+def combat(view, plays, dense=False, previous=None):
     raw = view["frame"]["raw"]
-    if powers := buffs(raw.get("player") or {}):
+    previous = previous or {}
+    if powers := buffs(raw.get("player") or {}, previous.get("player"), dense):
         print(powers)
     g.resources(raw, brief=True)
     if raw.get("commands_unavailable"):
         print("命令堆暂不可读")
     for i, card in enumerate(raw.get("commands") or []):
         print(f"命令{i}", g.card_text(card) or g.label(card))
-    for i, e in enumerate(raw.get("enemies") or []):
-        print(f"{i}{g.label(e)} {e.get('hp','?')}+{e.get('block','?')} {intent(e)}", buffs(e))
-    print(" ".join(f"{i}{item(c)}[{','.join(plays[i]) or '-'}]"
+    enemies, before = raw.get("enemies") or [], previous.get("enemies") or []
+    if [e.get("id") for e in enemies] != [e.get("id") for e in before]:
+        before = []
+    for i, e in enumerate(enemies):
+        print(f"{i}{g.label(e)} {e.get('hp','?')}+{e.get('block','?')} {intent(e)}",
+              buffs(e, before[i] if before else None, dense))
+    def choices(i):
+        return slots(plays[i], i) if dense else "[" + (",".join(plays[i]) or "-") + "]"
+    print(" ".join(f"{i}{item(c,dense)}{choices(i)}"
                    for i, c in enumerate(raw.get("hand") or [])))
     for line in step.hand_effects(view):
         print(line)
 
 
-def candidates(raw, picks):
+def candidates(raw, picks, dense=False):
     ctx = raw.get("selection_context") or {}
     print(ctx.get("purpose") or raw.get("decision"), ctx.get("source_zone", ""),
           f"已选{raw.get('selected_count',0)} 要求{raw.get('min_select','?')}~{raw.get('max_select','?')}",
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])
     # One entry per instance, including disabled, selected and off-screen cards.
-    print(" ".join(f"c{i}{'*' if i in chosen else ''}{item(c)}"
+    print(" ".join(f"c{i}{'*' if i in chosen else ''}{item(c,dense)}"
                    + ("!" if i in picks else "") for i, c in enumerate(raw.get("cards") or [])))
     for a in raw.get("alternatives") or []:
         print(a.get("label", "?"))
 
 
-def overview(view, show_boss=True, short=False):
+def reward_choices(frame):
+    """Ordinary one-card rewards only. Preserve every original slot and menu number."""
+    raw = frame.get("raw") or {}
+    cards = raw.get("cards") or []
+    if (frame["screen"] != "CARD_SELECTION" or raw.get("decision") != "card_reward"
+            or not cards or not raw.get("can_skip") or raw.get("can_confirm")
+            or any(raw.get(k) for k in ("selected_indices", "selected_count", "selection_context"))
+            or any(raw.get(k) is not None for k in ("min_select", "max_select"))
+            or [x.get("label") for x in raw.get("alternatives") or []] != ["跳过"]):
+        return None
+    cmds = [o["command"] for o in frame["options"]]
+    if (len(cmds) != len(cards)+1 or cmds[-1]["action"] != "skip_card_reward"
+            or cmds[-1].get("args") or any(c["action"] != "select_card_reward"
+            or c.get("args") != {"card_index": i} for i, c in enumerate(cmds[:-1]))):
+        return None
+    return " ".join(f"{i}=c{i}{item(c, True)}" for i, c in enumerate(cards)) + f" {len(cards)}=跳过"
+
+
+def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False):
     frame = view["frame"]
     raw = frame.get("raw") or {}
     screen = frame["screen"]
     if show_boss and (line := lineup(view)):
         print(line)
-    print(header(frame, short))
-    plays, picks, others = menu(frame)
+    drinks = None
+    if dense and screen == "COMBAT":
+        indices = [p.get("index") for p in (raw.get("player") or {}).get("potions") or []]
+        if all(type(i) is int for i in indices) and len(set(indices)) == len(indices):
+            drinks = {i: [] for i in indices}
+    purchases = shop_menus(frame) if dense and screen == "SHOP" and "cards" in raw else None
+    plays, picks, others = menu(frame, drinks, purchases)
+    print(header(frame, short, drinks, dense))
     if screen == "COMBAT":
-        combat(view, plays)
+        combat(view, plays, dense, previous)
     else:
         if line := g.fool_line(raw):
             print(line)
-        if screen == "CARD_SELECTION":
-            candidates(raw, picks)
+        if dense and (reward := reward_choices(frame)):
+            cards = raw["cards"]
+            if reward_text and len(cards) <= 5:
+                for i in range(len(cards)):
+                    print(f"{i}=", end="")
+                    inspect(view, f"card c{i}")
+                print(f"{len(cards)}=跳过")
+            else:
+                print(reward)
+            others = ""
+        elif screen == "CARD_SELECTION":
+            candidates(raw, picks, dense)
         elif screen == "CARDS_VIEW" and raw.get("cards"):
             print("仅查看", " ".join(f"c{i}{item(c)}" for i, c in enumerate(raw["cards"])))
         elif screen == "SHOP" and "cards" in raw:
-            for key in ("cards", "relics", "potions"):
-                print(key, " ".join(f"{c['index']}{item(c) if key=='cards' else g.label(c)}"
-                                    f"${c['cost']}{'*' if c.get('on_sale') else ''}"
-                                    for c in raw.get(key) or [] if c.get("is_stocked")))
+            for action,(key,title) in SHOP.items():
+                stock = []
+                for c in raw.get(key) or []:
+                    if not c.get("is_stocked"):
+                        continue
+                    index = c["index"]
+                    label = item(c) if key == "cards" else g.label(c)
+                    tag = f"{index}{label}${c['cost']}{'*' if c.get('on_sale') else ''}"
+                    if purchases is not None:
+                        number = purchases[action,index]
+                        tag += f"[{number if number is not None else '-'}]"
+                    stock.append(tag)
+                print(title if purchases is not None else key, " ".join(stock))
             print("删牌", raw.get("card_removal_cost", "?"))
             if raw.get("shop_potions_full"):
                 print("药槽已满，弃药不会自动购买，腾空后再选购药。"
@@ -208,6 +363,71 @@ def grouped(cards):
     return " ".join(name + (f"×{n}" if n > 1 else "") for (_, name, _), n in groups.items())
 
 
+def spec_summary(spec):
+    """Keep conditions, non-default rules and even implicit numbers on untranslated cards."""
+    out = dict(spec)
+    for field, default in (("schema_version", 1), ("source_zone", "none"),
+                           ("destination_zone", "none"), ("card_filter", "any"),
+                           ("condition", None), ("trigger", None)):
+        if out.get(field) == default:
+            out.pop(field, None)
+    values = out.get("values")
+    if isinstance(values, list):
+        short = []
+        for value in values:
+            if (isinstance(value, dict) and set(value) ==
+                    {"id", "base_value", "source", "offset", "explicit", "upgradable"}
+                    and value["source"] == "fixed" and value["offset"] == 0
+                    and type(value["base_value"]) in (int, float)
+                    and type(value["explicit"]) is bool and type(value["upgradable"]) is bool
+                    and re.fullmatch(r"\w+", str(value["id"]))):
+                short.append(f'{value["id"]}={value["base_value"]}'
+                             + ("↑" if value["upgradable"] else "")
+                             + ("" if value["explicit"] else "(隐式)"))
+            else:
+                short.append(value)
+        out["values"] = short
+    return compact(out)
+
+
+def concise_details(data, *, text="", token=""):
+    """Only takes fields already filtered for the focused card query."""
+    info = dict(data)
+    specs = info.get("runtime_specs")
+    summarized = (isinstance(specs, list) and specs and len(compact(specs)) > 240
+                  and all(isinstance(s, dict) and s.get("opcode") and
+                          s.get("schema_version") == 1 for s in specs))
+    placeholder = not text.strip() or re.fullmatch(r"\S+\.description", text.strip(), re.I)
+    if not (specs and placeholder):
+        info.pop("id", None)
+    parts = [str(info.pop(k)) for k in ("type", "target_type", "rarity") if k in info]
+    for k, label in (("stats", "数值"), ("preview_stats", "预览")):
+        if values := info.pop(k, None):
+            parts.append(label + compact(values))
+    targets = info.pop("preview_by_target", None)
+    if targets:
+        by_value = defaultdict(list)
+        for entry in targets:
+            if (not isinstance(entry, dict) or set(entry) != {"enemy_index", "stats"}
+                    or type(entry["enemy_index"]) is not int or not isinstance(entry["stats"], dict)):
+                info["preview_by_target"] = targets
+                break
+            if entry["stats"]:
+                by_value[compact(entry["stats"])].append(str(entry["enemy_index"]))
+        else:
+            parts.extend("目标" + ",".join(ids) + value for value, ids in by_value.items())
+    if info.get("keywords") == []:
+        del info["keywords"]
+    if summarized:
+        del info["runtime_specs"]
+        if placeholder:
+            parts.extend(spec_summary(s) for s in specs)
+        parts.append(f"规格×{len(specs)} 详查 detail {token}")
+    if info:
+        parts.append(compact(info))
+    return " ".join(parts)
+
+
 def inspect(view, query):
     """Whitelisted public fields only. No generic raw dump or arbitrary code."""
     frame = view["frame"]
@@ -216,14 +436,18 @@ def inspect(view, query):
     op, *args = query.split()
     zones = {"h": r.get("hand"), "c": r.get("cards"), "d": p.get("deck"),
              "p": p.get("potions"), "r": p.get("relics"), "a": r.get("commands")}
-    if op == "card" and args:
+    if op in ("card", "detail") and args:
         for token in args:
             if token[:1] not in zones or not token[1:].isdecimal():
                 raise ValueError("card h0 c1 d2 p0 r0 a0")
             items = zones[token[0]] or []
             i = int(token[1:])
-            c = (next((v for v in items if v.get("index") == i), None)
-                 if token[0] == "p" else items[i] if i < len(items) else None)
+            if token[0] == "c" and frame["screen"] == "SHOP":
+                matches = [v for v in items if v.get("index") == i and v.get("is_stocked")]
+                c = matches[0] if len(matches)==1 else None
+            else:
+                c = (next((v for v in items if v.get("index") == i), None)
+                     if token[0] == "p" else items[i] if i < len(items) else None)
             if c is None:
                 raise ValueError(f"{token} 不存在")
             keys = ("id", "type", "target_type", "rarity", "stats", "keywords", "enchantment",
@@ -232,8 +456,14 @@ def inspect(view, query):
                     a.get("type") not in (None, "未知", "Unknown") for a in e["intents"])
                     for e in r.get("enemies") or [])):
                 keys += ("preview_stats", "preview_by_target", "preview_unavailable")
-            print(token, item(c) if token[0] not in "pr" else g.label(c), g.card_text(c),
-                  compact({k: c[k] for k in keys if c.get(k) is not None}))
+            data = {k: c[k] for k in keys if c.get(k) is not None}
+            label = item(c) if token[0] not in "pr" else g.label(c)
+            text = g.card_text(c)
+            full = op == "detail" or not c.get("name") or not (text or data.get("runtime_specs"))
+            print(token, label, text, compact(data) if full else
+                  concise_details(data, text=text, token=token))
+    elif op == "resources":
+        print(compact({key: r[key] for key in chains.RESOURCES if key in r}))
     elif op == "power":
         for who, unit in enumerate([p, *(r.get("enemies") or [])], -1):
             for v in unit.get("powers") or []:

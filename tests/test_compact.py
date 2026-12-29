@@ -1,0 +1,200 @@
+"""Offline checks for compact rendering. No connection to the game."""
+from pathlib import Path
+import copy
+import sys
+import unittest
+from unittest.mock import patch, Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_quick import state, Fake, capture, option, brief, quick, step
+
+
+class CompactTest(unittest.TestCase):
+    def test_slots(self):
+        self.assertEqual(brief.slots([], 2), "[-]")
+        self.assertEqual(brief.slots(["2"], 2), "=")
+        self.assertEqual(brief.slots(["1→自"], 1), "=→自")
+        self.assertEqual(brief.slots(["3→0"], 1), "[3→0]")
+        self.assertEqual(brief.slots(["5→0", "6→1", "7→2"]), "[5-7→0-2]")
+        for tokens in (["3→自", "4→0", "5→1"], ["2→1", "3→3", "4→4"],
+                       ["0→1", "1→0", "2→2"], ["0→1", "2→2", "3→3"]):
+            self.assertEqual(brief.slots(tokens), "["+",".join(tokens)+"]")
+
+    def test_scry_keeps_holes_and_indices(self):
+        opts=[option("scry",x=x,y=y) for x,y in [(0,2),(0,3),(0,6),(1,2),(1,3),(1,4)]]
+        frame=dict(screen="SPHERE",options=opts,raw=dict(left=2,size="(8,8)",tool="Big"))
+        self.assertIn("工具Big 剩2",brief.header(frame))
+        self.assertEqual(brief.menu(frame)[2].splitlines()[-1],"0-1=0,2-3 2=0,6 3-5=1,2-4")
+        for extra in (option("finish_sphere"),option("scry",x=0,y=1,cost=1),
+                      option("scry",x=True,y=1)):
+            self.assertIsNone(brief.scry_menu(opts+[extra]))
+        frame.update(options=[option("finish_sphere")])
+        self.assertEqual(brief.menu(frame)[2],"0=finish_sphere")
+
+    def test_dot_does_not_fetch_or_submit(self):
+        api = Fake(None,"completed")
+        api.get = Mock(wraps=api.get)
+        with (patch.dict(sys.modules, {"play":api}), patch.object(sys,"argv",["quick","--loop"]),
+              patch("builtins.input",side_effect=[".",".","1",".","quit"])):
+            lines = capture(quick.main).splitlines()
+        self.assertEqual(api.get.call_count, 3)
+        self.assertEqual(len(api.calls),1)
+        self.assertEqual([s for s in lines if s in ("·","§")],["§","·","·","§","·"])
+
+    def test_dot_cannot_reauthorize_changed_frame(self):
+        api = Fake(None,"completed")
+        def commands():
+            api.current["control"]["revision"] += 1
+            yield "."
+            yield "1"
+            yield "quit"
+        with (patch.dict(sys.modules, {"play":api}), patch.object(sys,"argv",["quick","--loop"]),
+              patch("builtins.input",side_effect=commands())):
+            self.assertIn("未提交",capture(quick.main))
+        self.assertEqual(api.calls,[])
+
+    def test_drinks(self):
+        obs = state()
+        frame = obs["frame"]
+        frame["raw"]["player"]["potions"] = [dict(index=2, name="火药"), dict(index=0, name="B")]
+        frame["options"].extend([option("use_potion", potion_index=2, target_index=1),
+                                 option("use_potion", potion_index=1, target_index=0)])
+        initial = copy.deepcopy(obs)
+        s = capture(lambda: brief.overview(obs, dense=True))
+        self.assertIn("2火药[4→1] 0B[-]", s)
+        self.assertIn("5=喝1→0", s)
+        self.assertNotIn("4=喝", s)
+        self.assertIn("4=喝2→1", capture(brief.overview, obs))
+        self.assertEqual(obs, initial)
+
+    def test_shop_menus_are_not_inventory_slots(self):
+        obs = state()
+        frame = obs["frame"]
+        card = dict(index=5, name="剑", card_cost=1, cost=40, on_sale=True,
+                    is_stocked=True, description="剑的说明")
+        frame.update(screen="SHOP",raw=dict(cards=[dict(card,index=2,is_stocked=False),card],
+                     player=dict(potions=[dict(index=3,name="旧药")]),
+                     potions=[dict(index=1,name="火药",cost=35,is_stocked=True)],
+                     shop_potions_full=True),
+                     options=[option("discard_potion",potion_index=3),option("buy_card",card_index=5),
+                              option("leave_room")])
+        text = capture(lambda:brief.overview(obs,dense=True))
+        for key in ("购牌 5剑@1$40*[1]","购药 1火药$35[-]","0=弃药3旧药","药槽已满","2=leave_room"):
+            self.assertIn(key,text)
+        self.assertIn("剑的说明",capture(brief.inspect,obs,"card c5"))
+        with self.assertRaises(ValueError):
+            brief.inspect(obs,"card c2")
+        frame["options"][0] = option("buy_potion",potion_index=1)
+        self.assertIsNone(brief.shop_menus(frame))
+        frame["raw"]["shop_potions_full"] = False
+        self.assertIn("购药 1火药$35[0]",capture(lambda:brief.overview(obs,dense=True)))
+        self.assertIn("0=购药1",capture(brief.overview,obs))
+        for extra in (option("buy_card",card_index=5),option("buy_relic",relic_index=6),
+                      option("buy_card",card_index=5,variant=3)):
+            self.assertIsNone(brief.shop_menus(dict(frame,options=frame["options"]+[extra])))
+
+    def test_card_reward(self):
+        frame = state()["frame"]
+        frame.update(screen="CARD_SELECTION", raw=dict(decision="card_reward", can_skip=True,
+                     cards=[dict(name="同名", cost=1)]*2, alternatives=[dict(label="跳过")]),
+                     options=[option("select_card_reward",card_index=i) for i in range(2)]
+                             +[option("skip_card_reward")])
+        self.assertEqual(brief.reward_choices(frame),"0=c0同名@1 1=c1同名@1 2=跳过")
+        frame["raw"]["cards"] = [dict(c,description=f"说明{i}") for i,c in enumerate(frame["raw"]["cards"])]
+        def read(enabled):
+            return capture(lambda:brief.overview(dict(frame=frame,control=dict(ready=True)),
+                                                dense=True,reward_text=enabled))
+        self.assertNotIn("说明0",read(False))
+        for s in ("0=c0 同名@1 说明0", "1=c1 同名@1 说明1", "2=跳过"):
+            self.assertIn(s,read(True))
+        frame["options"][:2] = reversed(frame["options"][:2])
+        self.assertIsNone(brief.reward_choices(frame))
+        self.assertNotIn("说明0",read(True))
+        frame["options"][:2] = reversed(frame["options"][:2])
+        frame["raw"]["alternatives"].append(dict(label="替代"))
+        self.assertIsNone(brief.reward_choices(frame))
+
+    def test_public_intents_and_hp(self):
+        o = state()
+        e = o["frame"]["raw"]["enemies"][0]
+        e.update(intent_hidden=True, current_move="secret")
+        text = capture(lambda: brief.overview(step.public_view(o), dense=True))
+        self.assertIn("25+0 未知", text)
+        self.assertNotIn("secret", text)
+        self.assertNotIn("18/3", text)
+
+    def make_console(self, change=None, ack="completed"):
+        api = Fake(change, ack)
+        raw = api.current["frame"]["raw"]
+        raw["player"].update(id="CHARACTER.X", powers=[
+            dict(id="POWER.LONG_POWER_NAME", amount=7, visible_amount=1)])
+        cli = quick.Console(api)
+        self.assertIn("First → Second", capture(cli.handle,"brief"))
+        return cli
+
+    def test_changed_layers(self):
+        for key, val in [("amount",8), ("visible_amount",2)]:
+            cli = self.make_console(lambda o:o["frame"]["raw"]["player"]["powers"][0].update({key:val}))
+            text = capture(cli.handle,"1")
+            self.assertNotIn("状态同前",text)
+            self.assertIn("2 (amount=7)" if val==2 else "1 (amount=8)", text)
+
+    def test_full_recovery_and_turn(self):
+        cli = self.make_console()
+        self.assertIn("状态同前",capture(cli.handle,"1"))
+        full = capture(cli.handle,"brief")
+        self.assertIn("LONG_POWER_NAME1 (amount=7)",full)
+        self.assertIn("First → Second",full)
+        for update in (dict(round=2), dict(bosses=[dict(id="First")]),
+                       dict(floor=43),dict(bosses=[dict(id="New"),dict(id="Second")])):
+            cli = self.make_console(lambda o:o["frame"]["raw"]["context"].update(update))
+            text = capture(cli.handle,"1")
+            self.assertIn("LONG_POWER_NAME1",text)
+            if "bosses" in update:
+                self.assertIn("New → Second" if len(update["bosses"])==2 else "首领信息不完整",text)
+
+    def test_runtime_card_and_detail(self):
+        obs = state()
+        fixed = dict(id="hit", base_value=2, source="fixed", offset=0, explicit=True, upgradable=True)
+        spec = dict(opcode="attack", schema_version=1, target="all",
+                    values=[fixed, dict(fixed, id="limit", explicit=False),
+                            dict(fixed, source="scale", offset=-1)], condition={"hp":4})
+        card = dict(id="CARD.TEST", name="剑", description="造成两次伤害", stats={"hit":2},
+                    runtime_specs=[spec], affliction="失衡")
+        obs["frame"]["raw"]["cards"] = [card]
+        full = capture(brief.inspect, obs, "detail c0")
+        short = capture(brief.inspect, obs, "card c0")
+        for key in ("造成两次伤害", "失衡", "hit", "detail c0"):
+            self.assertIn(key, short)
+        self.assertNotIn("opcode", short)
+        self.assertIn(brief.compact(spec), full)
+        for text in ("cards.TEST.description", ""):
+            card.update(description=text)
+            short = capture(brief.inspect, obs, "card c0")
+            for key in ("CARD.TEST", "attack", "hit=2↑", "limit=2↑(隐式)", '"hp":4',
+                        '"offset":-1', "detail c0"):
+                self.assertIn(key, short)
+        self.assertIn(brief.compact(spec), capture(brief.inspect, obs, "detail c0"))
+
+    def test_unknown_specs_keep_raw_fields(self):
+        for specs in ([{"opcode":"other","schema_version":2,"flags":["b"*300]}], "legacy", [3]):
+            self.assertIn(brief.compact(specs), brief.concise_details(dict(runtime_specs=specs)))
+
+    def test_pending(self):
+        cli = self.make_console(ack="pending")
+        text = capture(cli.handle,"1")
+        self.assertIn("勿重发",text)
+        self.assertIn("LONG_POWER_NAME1",text)
+        self.assertIn("First → Second",text)
+
+    def test_changed_identity(self):
+        unit = dict(id="UNIT.ONE",powers=[dict(id="POWER.TEST_LONG_STATE",amount=4)])
+        self.assertNotEqual(brief.buffs(unit,dict(unit,id="UNIT.TWO"),True),"状态同前")
+        self.assertIn("力1",brief.buffs(dict(powers=[dict(id="POWER.STRENGTH_POWER", amount=1)]),dense=True))
+        self.assertIn("STRENGTH1",brief.buffs(dict(powers=[dict(id="POWER.OTHER", name="STRENGTH_POWER",amount=1)]),dense=True))
+
+    def test_numeric_power_names(self):
+        unit = dict(powers=[dict(id="POWER.MOD_STANCE0_POWER",amount=8,visible_amount=2),
+                            dict(id="POWER.MOD_BONUS",name="状态12",amount=0)])
+        for dense in (True, False):
+            self.assertEqual(brief.buffs(unit,dense=dense),"MOD_STANCE0×2 (amount=8) 状态12×0")

@@ -1,5 +1,6 @@
 #requires -Version 7.4
-param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly,[switch]$LiteAtlases)
+param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly,[switch]$LiteAtlases,
+      [ValidateRange(1024,65535)][int]$BridgePort=18276,[switch]$LowMemory)
 $ErrorActionPreference='Stop'
 if ($LiteAtlases -and !$Headless) { throw '-LiteAtlases requires -Headless.' }
 if(!$GameDir){
@@ -43,6 +44,9 @@ if(!$ContinueIsolated -and !$Character){throw 'Supply -Character with a characte
 if($ContinueIsolated -and ($ModDir.Count -or $Character)){throw 'Resume uses the original character and mods.'}
 if($ContinueIsolated){
  $info=Get-Content -LiteralPath $meta -Raw|ConvertFrom-Json
+ $savedPort=if ($null -eq $info.bridge_port) {18276} else {$info.bridge_port}
+ if ($PSBoundParameters.ContainsKey('BridgePort') -and $BridgePort -ne $savedPort) {throw 'Resume uses the original bridge port.'}
+ $BridgePort=$savedPort
  $profile=$info.profile
  if($profile -notmatch '^Agent115-[a-f0-9]{32}$'){throw 'Invalid profile'}
  $seed=$info.seed
@@ -61,7 +65,7 @@ $continueSave = Join-Path $activeSaves 'current_run.save'
 if (!$ContinueIsolated -and ((Test-Path -LiteralPath $continueSave) -or (Test-Path -LiteralPath (Join-Path $client 'manual-trajectory.jsonl')))) {
     throw 'This run folder already has a save or a trajectory. Preserve it before starting another run.'
 }
-if (Get-NetTCPConnection -LocalPort 18276 -State Listen -ErrorAction SilentlyContinue) { throw 'Playtest bridge port is already in use' }
+if (Get-NetTCPConnection -LocalPort $BridgePort -State Listen -ErrorAction SilentlyContinue) { throw "Playtest bridge port $BridgePort is already in use" }
 New-Item -ItemType Directory -Path $runtime, $activeSaves -Force | Out-Null
 foreach ($file in Get-ChildItem -LiteralPath $steamGame -File | Where-Object Extension -in '.exe','.dll','.pck') {
     $destination = Join-Path $runtime $file.Name
@@ -79,7 +83,7 @@ if(!$ContinueIsolated){
 }
 $dir=New-Item -ItemType Directory "$runtime\mods\Sts2ModelPlayer" -Force
 Copy-Item -LiteralPath "$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.json","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.dll" -Destination $dir
-if(!$ContinueIsolated){@{profile=$profile;seed=$seed;character=$Character}|ConvertTo-Json|Set-Content -LiteralPath $meta}
+if(!$ContinueIsolated){@{profile=$profile;seed=$seed;character=$Character;bridge_port=$BridgePort}|ConvertTo-Json|Set-Content -LiteralPath $meta}
 if(Test-Path -LiteralPath "$client\stop-test"){throw 'Rename the client/stop-test marker before resuming.'}
 if ($ContinueIsolated -and !(Test-Path -LiteralPath $continueSave)) {
     throw 'There is no active save in this isolated test folder'
@@ -93,7 +97,13 @@ else { $argsForGame += @('--agent-a10',"--fullrun-seed=$seed") }
 if ($Headless) { $argsForGame += @('--headless','--time-scale','4') }
 if ($LiteAtlases) { $argsForGame += '--agent-lite-atlases' }
 $stop = Join-Path $client 'stop-test'
-$started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment @{ STS2_PLAY_CHARACTER=$Character; STS2_MODEL_PLAYER_PORT='18276'; STS2_MODEL_PLAYER_MIN_INTERVAL_MS='0' } -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
+$gameEnv = @{ STS2_PLAY_CHARACTER=$Character; STS2_MODEL_PLAYER_PORT="$BridgePort"; STS2_MODEL_PLAYER_MIN_INTERVAL_MS='0' }
+if ($LowMemory) {
+    $gameEnv.DOTNET_gcServer='0'
+    $gameEnv.DOTNET_GCConserveMemory='7'
+    $gameEnv.DOTNET_PROCESSOR_COUNT='2'
+}
+$started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment $gameEnv -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
 try {
     $started.PriorityClass='BelowNormal'
     Set-Content -LiteralPath (Join-Path $client 'pid.txt') -Value $started.Id -Encoding ascii
