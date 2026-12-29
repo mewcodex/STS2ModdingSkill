@@ -12,7 +12,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前仅指本回合该单位的状态列表不变。brief 展开
-连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/t0/s0（费用/盾/血/敌0血/敌0盾）
+连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/stars/t0/s0（费用/盾/血/星星/敌0血/敌0盾）
 验 chain 4 7?out=1,t0.Weak=off · 上张离手后费用、状态消失。resources 看公开面板，预期全文放在下一动作之后，如 chain 4 7 {"clocks":[]}
 奖 chain gold potion relic card · chain 1 next map:3:4 · chain open take next · chain c2 c0 confirm
 选 c 编号取首屏，只有计划好选哪几张并确认时才写末尾 confirm。中断按新屏重看，不重发。

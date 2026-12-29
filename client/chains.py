@@ -76,10 +76,10 @@ def parse(token):
     guard = {}
     if sep:
         for part in tail.split(","):
-            m = re.fullmatch(r"(e|b|hp|out|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+|-[1-9]\d*|off)", part)
+            m = re.fullmatch(r"(e|b|hp|stars|out|t\d+|s\d+|(?:p|t\d+)\.[\w-]+)=(\d+|-[1-9]\d*|off)", part)
             require(
                 m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
-                "条件用 e,b,hp,out,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
+                "条件用 e,b,hp,stars,out,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
             )
             guard[m[1]] = None if m[2] == "off" else int(m[2])
     return name, guard
@@ -116,6 +116,8 @@ def matches(raw, guard):
     if not guard:
         return
     values = dict(e=raw["context"]["energy"], b=raw["player"]["block"], hp=raw["player"]["hp"])
+    if type(raw["context"].get("stars")) is int:
+        values["stars"] = raw["context"]["stars"]
     for n, enemy in enumerate(raw["enemies"]):
         values[f"t{n}"] = enemy["hp"]
         values[f"s{n}"] = enemy["block"]
@@ -273,6 +275,10 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         if type(stars) is not int or type(bank) is not int or not 0 < stars <= bank:
             return False
         r["context"]["stars"] -= stars
+    if not basic and "stars" in guard:
+        if type(r["context"].get("stars")) is not int or type(actual["context"].get("stars")) is not int:
+            return False
+        r["context"]["stars"] = guard["stars"]
     target = args.get("target_index")
     auto = {} if basic else direct_debuffs(card, target, r, actual, guard)
     if auto:
@@ -415,6 +421,8 @@ def combat_plan(obs, stamp, tokens):
         require(j or "out" not in guard, "out 只能检查上一步离手的牌")
         require(j or all(v is not None for v in guard.values()), "off 只能检查上一步移除的状态")
         require(all(k in raw for k in RESOURCES.keys() & guard.keys()), "当前没有此面板")
+        if "stars" in guard:
+            require(type(raw["context"].get("stars")) is int, "当前没有星星计数")
         for key in guard:
             if re.fullmatch(r"t\d+", key):
                 require(guard[key] > 0, "击杀后请重新观察")

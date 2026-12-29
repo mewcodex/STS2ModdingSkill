@@ -122,6 +122,16 @@ class TestNativeChain(unittest.TestCase):
             run(api,"chain 1 3")
             self.assertEqual(len(api.calls),2 if after==1 else 1)
 
+    def test_explicit_star_total(self):
+        for guard, after, count in [("", 3, 1), ("?stars=3", 3, 2), ("?stars=2", 3, 1),
+                                    ("?stars=1", True, 1), ("?stars=2", None, 1)]:
+            a,b,c=combat()
+            a["frame"]["raw"]["context"]["stars"]=1
+            b["frame"]["raw"]["context"]["stars"]=after
+            api=Recorded(a,b,c)
+            run(api,"chain 1 3"+guard)
+            self.assertEqual(len(api.calls),count)
+
     def test_no_guessing_stars(self):
         for change in (dict(star_cost=2),dict(star_costs_x=True),dict(star_cost=-1),dict(shoot=True)):
             a,b,c=combat()
