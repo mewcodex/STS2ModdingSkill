@@ -511,6 +511,33 @@ class Navigation(unittest.TestCase):
         self.assertIn("1/2", run(api, "chain gold potion"))
         self.assertIn("1/2", run(Recorded(reward("Gold", "Potion"), reward("Potion")), "chain gold next"))
 
+    def test_pass_single_remaining_card_after_skip_only(self):
+        a = screen("CARD_SELECTION","card_reward",[option("select_card_reward",card_index=0),
+                   option("skip_card_reward")], can_skip=True, player={"hp":10})
+        b = reward("Card")
+        b["frame"]["raw"].update(navigation_reward_type="Card", player={"hp":10})
+        m = screen("MAP","map_select",[option("select_map_node",row=2,col=3)],
+                   choices=[dict(row=2,col=3,type="Monster")])
+        cmd = "chain 1 pass-card map:2:3:Monster"
+        api = Recorded(a,b,m,selection())
+        self.assertEqual(run(api,cmd),"completed")
+        self.assertEqual([v["action"] for v in api.calls],
+                         ["skip_card_reward","ui_proceed_rewards","select_map_node"])
+        for change in (dict(player={"hp":11}), dict(blocked_potion="X"), dict(rewards=[]),
+                       dict(rewards=reward("Card","Card")["frame"]["raw"]["rewards"]),
+                       dict(rewards=reward("Potion")["frame"]["raw"]["rewards"])):
+            wrong = copy.deepcopy(b)
+            wrong["frame"]["raw"].update(change)
+            api = Recorded(a,wrong,m,selection())
+            run(api,cmd)
+            self.assertEqual(len(api.calls),1)
+        for invalid in ("chain 0 pass-card","chain 1 pass-card gold","chain next pass-card"):
+            api = Recorded(a,b)
+            with self.assertRaises(ValueError):
+                run(api,invalid)
+            self.assertFalse(api.calls)
+        self.assertIn("仍有奖励",run(Recorded(a,b),"chain 1 next"))
+
     def test_map(self):
         m = screen(
             "MAP",

@@ -702,9 +702,30 @@ def navigation(frame, token, count=1):
     return one(frame, "select_map_node", row=row, col=col)
 
 
+def pass_card(first, frame):
+    """Only for the single ordinary card reward left after an explicit skip."""
+    a, b = first["raw"], frame["raw"]
+    require(frame["screen"] == "REWARD" and b.get("decision") == "navigation"
+            and b.get("navigation_reward_type") == "Card" and not b.get("blocked_potion")
+            and len(b.get("rewards") or []) == 1 and len(frame["options"]) == 2,
+            "只能放弃仅剩的一份普通卡奖")
+    navigation(frame, "card")
+    previous = {k:v for k,v in a.items() if k not in ("cards", "can_skip", "alternatives", "decision")}
+    current = {k:v for k,v in b.items() if k not in ("rewards", "navigation_reward_type", "decision")}
+    require(previous == current and current.get("player") and current.get("context"), "跳过后状态变化")
+    return one(frame, "ui_proceed_rewards")
+
+
 def navigation_plan(obs, stamp, names):
     # Accept a visible, verified Proceed as an alias, never a generic event number.
     f = obs["frame"]
+    if "pass-card" in names:
+        require(len(names) in (2,3) and names[1] == "pass-card"
+                and (len(names) == 2 or MAP.fullmatch(names[2]))
+                and f["screen"] == "CARD_SELECTION" and f["raw"].get("decision") == "card_reward"
+                and f["raw"].get("can_skip") is True and names[0] == one(f, "skip_card_reward"),
+                "pass-card 只能接在当前卡奖的跳过编号后，可接地图")
+        return names
     gold = names.count("gold")
     if gold > 1:
         require(f["screen"] == "REWARD" and names[:gold] == ["gold"] * gold
@@ -963,6 +984,8 @@ def run(api, obs, stamp, command, hide=False):
             elif selection:
                 token = select_token(view["frame"], first["raw"], plan[:i], item,
                                      planned_sequence(first["raw"], plan))
+            elif item == "pass-card":
+                token = pass_card(first, view["frame"])
             else:
                 if item in REWARDS and first["screen"] == "REWARD":
                     claimed = names[:i].count(item)
