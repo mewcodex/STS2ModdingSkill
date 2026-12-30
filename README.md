@@ -34,6 +34,8 @@ python -X utf8 -B coop/client/coop.py --pid 12345 brief
 
 需要 Windows、PowerShell 7.4+、Python 3.10+ 和 Steam 版游戏 **v0.115.0**。预编译桥接已包含在包内。启动器自动查找 Steam 库，也可设置 `STS2_GAME_DIR` 或传入 `-GameDir`。需要能在 steamapps 下创建独立运行目录、硬链接和目录联接。
 
+多次开局使单个游戏文件达到硬链接上限时，启动器会在 `STS2Play-Isolated/.links` 保存一份校验过 SHA-256 的副本，后续实例优先复用。首次达到上限时请给该文件预留一份额外空间。不要直接改写运行目录里的硬链接文件。
+
 在包根目录用 PowerShell 运行。第一行只检查环境，第二行实际启动游戏。去掉 `-Headless` 可在窗口中运行。
 
 ~~~powershell

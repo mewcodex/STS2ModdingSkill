@@ -7,6 +7,41 @@ function Test-EffectPanelName([string]$Name) {
     if($Name -and $Name -cnotmatch '\A[A-Za-z][A-Za-z0-9_]{0,78}EffectChoice\z'){throw 'Expected a single root control name ending in EffectChoice.'}
 }
 Test-EffectPanelName $EffectChoicePanel
+function New-PlayRuntimeLink([IO.FileInfo]$Source, [string]$Destination, [string]$Pool) {
+    # Reuse Steam's files until NTFS refuses another link. Do not mask other errors.
+    $target = $Source.FullName
+    $hash = $null
+    for ($generation = 1; ; $generation++) {
+        try {
+            New-Item -ItemType HardLink -Path $Destination -Target $target -ErrorAction Stop | Out-Null
+            return
+        } catch {
+            if ($_.Exception.NativeErrorCode -ne 1142 -and ($_.Exception.HResult -band 65535) -ne 1142) { throw }
+        }
+        if (!$hash) {
+            $hash = (Get-FileHash -LiteralPath $Source.FullName -Algorithm SHA256).Hash
+            New-Item -ItemType Directory -Path $Pool -Force | Out-Null
+        }
+        $target = Join-Path $Pool "$hash-$generation.bin"
+        if (!(Test-Path -LiteralPath $target -PathType Leaf)) {
+            # Publish only complete copies, even if two games start together.
+            $tempFile = Join-Path $Pool ([guid]::NewGuid().ToString('N') + '.tmp')
+            try {
+                [IO.File]::Copy($Source.FullName, $tempFile)
+                if ((Get-FileHash -LiteralPath $tempFile -Algorithm SHA256).Hash -ne $hash) { throw 'Game file changed during copy.' }
+                try {
+                    [IO.File]::Move($tempFile, $target)
+                    continue
+                } catch [IO.IOException] {
+                    if (!(Test-Path -LiteralPath $target -PathType Leaf)) { throw }
+                }
+            } finally {
+                if (Test-Path -LiteralPath $tempFile -PathType Leaf) { Remove-Item -LiteralPath $tempFile -Force }
+            }
+        }
+        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne $hash) { throw "Unexpected runtime copy: $target" }
+    }
+}
 if ($LiteAtlases -and !$Headless) { throw '-LiteAtlases requires -Headless.' }
 if(!$GameDir){
     $steam=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
@@ -78,7 +113,9 @@ if (Get-NetTCPConnection -LocalPort $BridgePort -State Listen -ErrorAction Silen
 New-Item -ItemType Directory -Path $runtime, $activeSaves -Force | Out-Null
 foreach ($file in Get-ChildItem -LiteralPath $steamGame -File | Where-Object Extension -in '.exe','.dll','.pck') {
     $destination = Join-Path $runtime $file.Name
-    if (!(Test-Path -LiteralPath $destination)) { New-Item -ItemType HardLink -Path $destination -Target $file.FullName | Out-Null }
+    if (!(Test-Path -LiteralPath $destination)) {
+        New-PlayRuntimeLink $file $destination (Join-Path (Split-Path $runtime) '.links')
+    }
 }
 $data = 'data_sts2_windows_x86_64'
 if (!(Test-Path -LiteralPath (Join-Path $runtime $data))) {
