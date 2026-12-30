@@ -50,8 +50,13 @@ def annotate(command, view, root=HERE):
     entry = dict(floor=ctx.get("floor"), at=time.time(), text=text.strip())
     if mark:
         path = root / "manual-trajectory.jsonl"
-        with path.open("rb") as f:
-            entry.update(after=sum(1 for _ in f), kind=mark)
+        # The trajectory is created on the first action, after startup recovery.
+        try:
+            with path.open("rb") as f:
+                count = sum(1 for _ in f)
+        except FileNotFoundError:
+            count = 0
+        entry.update(after=count, kind=mark)
         data["marks"].append(entry)
     else:
         data["plan"] = entry
@@ -97,7 +102,7 @@ def describe_marks(data):
     count = Counter(e["kind"] for e in marks)
     print("已标记", " ".join(f"{k}={count[k]}" for k in MARKS) if marks else "无，不能据此认定无 SL")
     for m in marks[-2:]:
-        print(f"L{m['after']} 后", m["kind"], m["text"][:100])
+        print(f"L{m['after']} 后" if m["after"] else "首步前", m["kind"], m["text"][:100])
 
 
 def report(root, detail=False):

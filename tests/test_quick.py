@@ -293,6 +293,21 @@ class ConsoleTest(unittest.TestCase):
             step.resolve(o, step.key(o), "1")
         self.assertEqual(step.resolve(o, step.key(o), "card:71:CARD.71"), o["frame"]["options"][1])
 
+    def test_mark_before_first_action(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            with self.assertRaises(ValueError):
+                capture(recap.annotate, "mark tech 模式恢复", state(), root)
+            (root / "session.json").write_text(json.dumps(dict(profile="a", character="T", seed="x")))
+            capture(recap.annotate, "mark tech 模式恢复", state(), root)
+            self.assertEqual(recap.notes(root)["marks"][0]["after"], 0)
+            self.assertIn("首步前 tech 模式恢复", capture(recap.resume, state(), root))
+            path = root / "manual-trajectory.jsonl"
+            self.assertFalse(path.exists())
+            path.touch()
+            capture(recap.annotate, "mark pause 核对", state(), root)
+            self.assertIn("首步前 pause 核对", capture(recap.report, root))
+
     def test_notes(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
