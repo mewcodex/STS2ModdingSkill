@@ -104,7 +104,11 @@ def resolve(obs, stamp, token):
         if action == "select_cards":
             indices = str((selected["command"].get("args") or {}).get("indices", ""))
             if indices.isdecimal() and (obs["frame"].get("raw") or {}).get("cards"):
-                raise ValueError("Use card:INDEX:NAME for a single card selection.")
+                cards = obs["frame"]["raw"]["cards"]
+                if int(indices) < len(cards):
+                    card = cards[int(indices)]
+                    raise ValueError(f"单选用 card:{indices}:{card.get('id') or card.get('name')}，先核对牌名")
+                raise ValueError("单选用 card:编号:完整名")
         return selected
     if len(matches) != 1:
         raise ValueError("Expected exactly one legal action. Inspect again.")
@@ -136,7 +140,7 @@ def boss_line(view):
 END_DAMAGE = {"CARD.WITHER":"凋萎", "CARD.INFECTION":"感染", "CARD.BURN":"灼伤"}
 
 
-def combat_checks(view, *, dense=False):
+def combat_checks(view, *, dense=False, checked_damage=False):
     """Display public counters and legal hand slots. Never decide or send a move."""
     frame = view["frame"]
     raw = frame.get("raw") or {}
@@ -176,6 +180,8 @@ def combat_checks(view, *, dense=False):
         elif pid == "POWER.TENDER_POWER":
             yield "柔嫩 · 出牌后重看力量、敏捷和后续多段"
     for cid, name in END_DAMAGE.items():
+        if checked_damage and cid in ("CARD.BURN", "CARD.INFECTION"):
+            continue
         amounts = [(c.get("stats") or {}).get("damage") for c in hand if c.get("id") == cid]
         if amounts:
             parts = "+".join(str(x) if type(x) is int else "?" for x in amounts)
@@ -223,9 +229,9 @@ def slot_ranges(slots):
     return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in groups)
 
 
-def hand_effects(view, *, dense=False):
+def hand_effects(view, *, dense=False, checked_damage=False):
     """Keep combat warnings and visible afflictions together in compact displays."""
-    yield from combat_checks(view, dense=dense)
+    yield from combat_checks(view, dense=dense, checked_damage=checked_damage)
     frame = view["frame"]
     raw = frame.get("raw") or {}
     if frame["screen"] != "COMBAT":

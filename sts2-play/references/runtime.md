@@ -135,6 +135,8 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 
 ### Director 两级调度
 
+用同版客户端和接力工具。交接时最多带出 4 张查过至少两次、当前牌组牌面仍匹配的基础牌文。接力记录只增加牌面摘要值和查阅次数。无须为交接重复查牌，临时费用、附魔与预览看现场。旧客户端启动提示没有 `picked` 时，沿用该版本语法。
+
 用户授权嵌套且环境支持时，由一名 Director 负责单局交接与收尾。新环境可先用工具包的 `STS2-ActRelay/PROBE.md` 验证派发、空历史和唤醒行为。已验证环境直接使用。主对话持有独立启动器，游戏就绪后派 Director，长等待至终局或阻塞。所有派发使用 `fork_turns="none"`。对话环境负责派发，Python 负责核验。
 
 - 给 Director 传 `STS2-ActRelay/DIRECTOR.md` 与 client 路径、角色、种子、难度、首段参数、留任和读档规则、收尾权限。用户指定的模型及推理强度逐级传递。仅在要求测试时先派一位只回复 `PROBE_OK` 的测试 Player。正式 Player 每段换新名字，串行手选，不再派发。

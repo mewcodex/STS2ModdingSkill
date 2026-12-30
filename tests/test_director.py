@@ -95,6 +95,19 @@ class Director(unittest.TestCase):
         obs["frame"] = dict(screen="GAME_OVER", options=[], reason="run_finished_or_player_unavailable")
         self.write(path, obs)
 
+    def test_known_cards_survive_handoff_without_storing_text(self):
+        for name, act in (("screen", 1), ("next", 2)):
+            obs = room(act)
+            obs["frame"]["raw"]["player"]["deck"] = [
+                dict(id="CARD.TEST", index=0, name="熟牌", type="Skill", cost=1, description="查过的牌文")]
+            self.write(name+".json", obs)
+        self.cli("--act 1 --director normal", "card d0\ncard d0\n0\nhandoff 计划\n")
+        counts = self.data()["consulted"]
+        self.assertEqual(list(counts.values()), [2])
+        self.assertNotIn("牌文", str(counts))
+        text = self.cli("--next 2 --after 1")
+        self.assertIn("熟牌 查过的牌文", text)
+
     def test_sphere_before_and_after_rewards(self):
         self.write("next.json", room(2))
         self.cli("--act 1 --director lean", "0\nhandoff 计划\n")

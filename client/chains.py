@@ -680,6 +680,23 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
     return _same(r, actual, reasons)
 
 
+def validate_guard(raw, public, guard, j):
+    require(j or all(v is not None for v in guard.values()), "off 只能检查上一步移除的状态")
+    require(all(k in raw for k in RESOURCES.keys() & guard.keys()), "当前没有此面板")
+    if "stars" in guard:
+        require(type(raw["context"].get("stars")) is int, "当前没有星星计数")
+    for key in guard:
+        if re.fullmatch(r"r\d+", key):
+            relics = public["player"].get("relics") or []
+            i = int(key[1:])
+            require(i < len(relics) and type(relics[i].get("counter")) is int,
+                    f"{key} 没有可见计数")
+        if re.fullmatch(r"t\d+", key):
+            require(guard[key] > 0, "击杀后请重新观察")
+        match = re.match(r"[ts](\d+)", key)
+        require(not match or int(match[1]) < len(raw["enemies"]), "条件目标不在场")
+
+
 def combat_plan(obs, stamp, tokens):
     raw = obs["frame"]["raw"]
     public = step.public_view(obs)["frame"]["raw"]
@@ -708,20 +725,7 @@ def combat_plan(obs, stamp, tokens):
         if "orb" in guard:
             require(j and isinstance(raw.get("orbs"), list) and type(raw.get("orb_capacity")) is int
                     and len(raw["orbs"]) < raw["orb_capacity"], "orb 只用于上一步向空槽新增一个球")
-        require(j or all(v is not None for v in guard.values()), "off 只能检查上一步移除的状态")
-        require(all(k in raw for k in RESOURCES.keys() & guard.keys()), "当前没有此面板")
-        if "stars" in guard:
-            require(type(raw["context"].get("stars")) is int, "当前没有星星计数")
-        for key in guard:
-            if re.fullmatch(r"r\d+", key):
-                relics = public["player"].get("relics") or []
-                i = int(key[1:])
-                require(i < len(relics) and type(relics[i].get("counter")) is int,
-                        f"{key} 没有可见计数")
-            if re.fullmatch(r"t\d+", key):
-                require(guard[key] > 0, "击杀后请重新观察")
-            match = re.match(r"[ts](\d+)", key)
-            require(not match or int(match[1]) < len(raw["enemies"]), "条件目标不在场")
+        validate_guard(raw, public, guard, j)
         if name in ("end", "end!"):
             require(j == len(tokens) - 1, "end 或 end! 只能放在最后")
             result.append((None, guard))
@@ -779,7 +783,7 @@ def forgo_known(first, view, plays):
             "回合末效果需复核")
 
 
-def combat_token(view, args, guard, *, forgo=None):
+def combat_token(view, args, guard, *, forgo=None, known_loss=0):
     f = view["frame"]
     r = f["raw"]
     require(f["screen"] == "COMBAT" and visible(r), "画面变化或意图不明")
@@ -796,14 +800,18 @@ def combat_token(view, args, guard, *, forgo=None):
             and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
             "有费用或其他动作，请复核后单发 end",
         )
-        require(not any(step.hand_effects(view)), "存在特殊状态或手牌提示，请单独决定结束")
+        # flow has checked the exact visible Burn/Infection sum. Other alerts
+        # still block the action, including countdowns and afflictions.
+        require(not any(step.hand_effects(view, checked_damage=bool(known_loss))),
+                "存在特殊状态或手牌提示，请单独决定结束")
     damage = 0
     for e in r["enemies"]:
         for a in e["intents"]:
             if "attack" in a["type"].lower() or a.get("damage") is not None:
                 require(isinstance(a.get("damage"), int) and a["damage"] >= 0, "攻击伤害不明")
                 damage += a["damage"]
-    require(r["player"]["hp"] + r["player"]["block"] > damage, "可能致死，请重新核对")
+    require(r["player"]["hp"] > known_loss and r["player"]["hp"] + r["player"]["block"] > damage + known_loss,
+            "可能致死，请重新核对")
     return "end"
 
 

@@ -281,11 +281,16 @@ class Relay:
             self.console.handle("resume")
             if self.due(self.console.last_frame or {}):
                 print("已到幕中交接点，选路前 handoff 或 keep。")
+        if not self.hide and hasattr(self.console, "notes"):
+            self.console.notes.restore(data.get("consulted"))
+            if data.get("phase") == "handoff" and self.console.notes.hits:
+                self.console.notes.show(step.public_view(initial), handoff=True)
         marks = self.notes()
         print("已记录", "战术SL", marks.count("sl"), "技术恢复", marks.count("tech"))
         save(self.path, dict(run=self.run, act=self.number, settings=settings, boss=self.boss, phase="playing",
                              adaptive=self.adaptive, leg=self.leg, defer=self.defer, log_start=self.log_start,
                              kept=self.kept, plan=data.get("plan", ""),
+                             consulted=data.get("consulted", {}),
                              **({"director": self.director} if self.director else {})))
         self.closed = False
 
@@ -308,6 +313,8 @@ class Relay:
               and data["phase"] == "playing" and data.get("leg",0) == self.leg and marker(self.root) == receipt, "记录已变，停止交接")
         data.update(phase="handoff", act=target, boss=boss, leg=int(mid), defer=False, receipt=receipt, plan=text.strip(),
                     stamp=self.console.stamp)
+        if not self.hide and hasattr(self.console, "notes"):
+            data["consulted"] = self.console.notes.hits
         save(self.path, data)
         self.closed = True
         return f"RELAY_READY {stage(target,boss,int(mid))} after={receipt['count']}"
@@ -348,7 +355,10 @@ class Relay:
             # Preserve ownership, leg, plan, notes and the original usage offset.
             self.session = fresh["control"]["session"]
             self.offered = None
+            notes = getattr(self.console, "notes", None)
             self.console = self.new_console()
+            if notes is not None:
+                self.console.notes = notes
             self.console.handle("brief")
             if self.console.stamp != step.key(fresh):
                 raise SystemExit("恢复后画面改变，停止并重新核对")
@@ -358,7 +368,7 @@ class Relay:
         if cmd.startswith("handoff "):
             print(self.handoff(cmd[8:]))
             return
-        self.console.handle(cmd)
+        getattr(self.console, "interact", self.console.handle)(cmd)
         f = self.console.last_frame or {}
         due = self.due(f)
         self.offered = (self.console.stamp, due) if f.get("screen") == "MAP" else None

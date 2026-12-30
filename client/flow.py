@@ -9,7 +9,9 @@ ALIASES = {"e": "end", "e!": "end!", "g": "gold", "ok": "confirm"}
 END = ("end", "end!")
 REST = ("heal", "smith", "lift")
 K = re.compile(r"k(\d+)")
-H = re.compile(r"h(\d+)")
+H = re.compile(r"h(\d+)(?:@(\d+))?")
+POTION = re.compile(r"p(\d+)")
+DYNAMIC = re.compile(r"(?:picked|find:(?P<name>[^@?\s]+))(?:@(?P<target>\d+))?")
 ERRORS = (ValueError, IndexError, KeyError, TypeError)
 
 
@@ -20,38 +22,106 @@ def ready(obs):
 
 
 def check_route(frame, route, combat):
-    """A route cannot bind a choice index on a screen that has not appeared."""
+    """Parse a bounded route. Never bind a menu number from an unseen screen."""
     rest = list(route)
     if combat:
-        require(rest[0] in ("gold", "card"), "战后只接唯一金币或打开卡奖")
+        require(rest[0] in ch.REWARDS, "战后只接明确的奖励项")
     elif rest[0].isdecimal():
         menu = int(rest.pop(0))
         require(frame["screen"] == "CARD_SELECTION" and frame["raw"]["decision"] == "card_reward"
                 and menu < len(frame["options"]) and frame["options"][menu]["command"]["action"]
                 in ("select_card_reward", "skip_card_reward"), "仅可绑定当前卡奖编号")
+        require(not rest or rest[0] in ch.REWARDS or rest[0] in ("next", "pass-card"),
+                "卡奖后请领奖或用 next 继续")
     elif rest[0] == "leave":
-        require(frame["screen"] == "SHOP", "请核对当前商店")
+        require(frame["screen"] == "SHOP" and rest[1:2] == ["next"], "离店请写 leave next")
         rest.pop(0)
-    if rest and rest[0] == "gold":
-        rest.pop(0)
-    if rest == ["card"]:
-        return
-    if combat:
-        require(not rest or rest[0] == "next", "战后金币只接开卡奖或继续")
-    if rest and rest[0] == "next":
-        rest.pop(0)
-        require(not rest or ch.MAP.fullmatch(rest[0]), "继续后只能选路")
+    if rest[:1] == ["pass-card"]:
+        require(route[0].isdecimal() and frame["raw"].get("can_skip") is True
+                and route[0] == ch.one(frame, "skip_card_reward"), "仅限明确跳过当前卡奖")
+        rest[0] = "next"
+    if rest and rest[0] in ch.REWARDS:
+        claimed = []
+        while rest and rest[0] in ch.REWARDS:
+            key = rest.pop(0)
+            require(key not in claimed or (key == "gold" and frame["screen"] == "REWARD"
+                    and set(claimed) == {"gold"}), "同类奖励需逐个确认")
+            require(key != "card" or not rest, "打开卡奖后重新选择")
+            claimed.append(key)
+        if frame["screen"] == "REWARD":
+            for key in set(claimed):
+                ch.navigation(frame, key, claimed.count(key))
+        require(not rest or rest[0] == "next", "领奖后用 next 继续")
     if not rest:
         return
-    node = ch.MAP.fullmatch(rest[0])
-    if node:
+    before_map = {"open": ["open", "take"], "take": ["take"], "heal": ["heal"], "lift": ["lift"]}
+    if rest[0] in before_map:
+        steps = before_map[rest[0]]
+        if rest == steps[:len(rest)]:
+            return
+        require(rest[:len(steps)] == steps and rest[len(steps):len(steps)+1] == ["next"],
+                "先完成当前房间操作")
+        rest = rest[len(steps):]
+    if rest in (["smith"], ["shop"]):
+        return
+    if rest[0] == "next":
         rest.pop(0)
         if not rest:
             return
-        require((node[3] == "Treasure" and rest[0] == "open")
-                or (node[3] == "RestSite" and rest[0] in REST), "须写明 Treasure 或 RestSite")
-    require(rest in (["open"], ["open", "take"], ["open", "take", "next"], ["take"],
-                     ["take", "next"], ["heal"], ["heal", "next"], ["smith"], ["lift"], ["lift", "next"]), "路线或房间动作不符")
+    node = ch.MAP.fullmatch(rest.pop(0))
+    require(node, "继续后只能选路，领奖用 gold/potion/relic/card")
+    if rest:
+        allowed = {"Treasure": (["open"], ["open", "take"], ["open", "take", "next"]),
+                   "RestSite": (["heal"], ["heal", "next"], ["lift"], ["lift", "next"], ["smith"]),
+                   "Shop": (["shop"],)}
+        require(rest in allowed.get(node[3], ()), "选路后操作与节点类型不符")
+
+
+def parse(token):
+    """Only f accepts the extra cost and status-damage assertions."""
+    name, sep, tail = token.partition("?")
+    if not sep:
+        return ALIASES.get(name, name), {}
+    fields, extra = [], {}
+    for part in tail.split(","):
+        m = re.fullmatch(r"(loss|cost)=(\d+)", part)
+        if m:
+            require(m[1] not in extra, "重复条件")
+            extra[m[1]] = int(m[2])
+        else:
+            require(part, "条件不能为空")
+            fields.append(part)
+    _, guard = ch.parse(name + ("?" + ",".join(fields) if fields else ""))
+    return ALIASES.get(name, name), {**guard, **extra}
+
+
+def first_alias(obs, stamp, names):
+    """Resolve visible card names and Proceed aliases once, before sending anything."""
+    frame = obs["frame"]
+    r = frame["raw"]
+    if (m := ch.PICK.fullmatch(names[0])) and r.get("decision") == "card_reward":
+        idx = int(m[1])
+        require(frame["screen"] == "CARD_SELECTION" and idx < len(r["cards"])
+                and r["cards"][idx].get("id") and r["cards"][idx].get("index", idx) == idx,
+                "卡奖候选不符")
+        names[0] = ch.one(frame, "select_card_reward", card_index=idx)
+    if names[0].startswith("card:"):
+        parts = names[0].split(":", 2)
+        require(len(parts) == 3 and parts[1].isdecimal() and parts[2], "用 card:编号:完整名")
+        idx = int(parts[1])
+        require(frame["screen"] == "CARD_SELECTION" and idx < len(r["cards"]), "请核对当前候选")
+        card = r["cards"][idx]
+        require(card.get("id") and card.get("index", idx) == idx
+                and parts[2] in (card.get("id"), card.get("name")), "候选牌名或位置不符")
+        if r.get("decision") == "card_reward":
+            names[0] = ch.one(frame, "select_card_reward", card_index=idx)
+        else:
+            step.resolve(obs, stamp, names[0])
+            names[0] = f"c{idx}"
+    if names[0].isdecimal() and frame["screen"] in ("REST", "CHEST", "EVENT", "SHOP", "REWARD"):
+        require(ch.MAP.fullmatch(names[1]) and names[0] == ch.navigation(frame, "next"),
+                "请核对唯一继续按钮，或用 next map:行:列")
+        names[0] = "next"
 
 
 def hand_picker(raw):
@@ -64,19 +134,19 @@ def hand_picker(raw):
             "需要未选择的战斗手牌弹窗")
 
 
-def compile_plan(obs, stamp, command, hide):
+def compile_plan(obs, stamp, command, hide, anchor=None):
     require(ready(obs) and stamp == step.key(obs), "首帧不可用或已变化")
     frame = obs["frame"]
     r = frame["raw"]
-    tokens = [ch.parse(t) for t in command.split()[1:]]
+    tokens = [parse(t) for t in command.split()[1:]]
     require(2 <= len(tokens) <= 12, "f 需要 2~12 个明确动作")
-    names = [ALIASES.get(t, t) for t, _ in tokens]
+    names = [t for t, _ in tokens]
+    first_alias(obs, stamp, names)
     combat = frame["screen"] == "COMBAT"
-    picks = ch.PICK.fullmatch(names[0])
-    moves, groups = {}, {}
-    used = set()
+    initial = step.public_view(obs, hide)["frame"]["raw"] if combat else anchor
+    moves, groups, used = {}, {}, set()
     i = 0
-    if picks:
+    if ch.PICK.fullmatch(names[0]):
         require(frame["screen"] == "CARD_SELECTION", "c 用当前选牌框，跨屏选手牌用 k")
         while i < len(names) and ch.PICK.fullmatch(names[i]):
             i += 1
@@ -84,41 +154,67 @@ def compile_plan(obs, stamp, command, hide):
         plan = ch.select_plan(r, names[:i])
         groups[0] = plan
         used.update(plan)
+        src = r["selection_context"]
         if i < len(names) and names[i] == "next":
-            src = r["selection_context"]
             require(src.get("purpose") == "upgrade" and src.get("source_zone") == "deck"
                     and src.get("in_combat") is False and r["context"].get("room_type") == "RestSite",
                     "仅支持火堆升级后继续")
         elif i < len(names):
-            require(H.fullmatch(names[i]) or names[i] == "end", "选牌后仅接自身牌、e 或火堆继续")
-        if i < len(names) and (H.fullmatch(names[i]) or names[i] in END):
-            hand_picker(r)
             require(not hide, "隐藏意图，单步操作")
-            while i < len(names) and (m := H.fullmatch(names[i])):
-                slot = int(m[1])
-                require(slot < len(r["cards"]) and slot not in used
-                        and r["cards"][slot].get("target_type") == "Self", "h 仅接未选中的自身牌")
-                moves[i] = {"card_index": slot}
-                used.add(slot)
-                i += 1
-            if i < len(names) and names[i] == "end":
-                moves[i] = None
-                i += 1
-            require(i == len(names), "弹窗起手只接 h自身牌 或 e")
+            if src.get("source_zone") == "hand":
+                hand_picker(r)
+                while i < len(names) and (m := H.fullmatch(names[i])):
+                    slot = int(m[1])
+                    require(slot < len(r["cards"]) and slot not in used, "h 只能接未选走的原手牌")
+                    args = dict(card_index=slot)
+                    if m[2] is not None:
+                        require(initial and ch.visible(initial) and int(m[2]) < len(initial["enemies"]),
+                                "单体目标需要选牌前的公开战斗画面")
+                        args["target_index"] = int(m[2])
+                    else:
+                        require(r["cards"][slot].get("target_type") == "Self", "单体牌须明确写 h槽@敌")
+                    moves[i] = args
+                    used.add(slot)
+                    i += 1
+            else:
+                require(src.get("in_combat") is True and src.get("provenance") == "gui_selector"
+                        and src.get("purpose") == "combat_choice" and src.get("source_zone") in ("deck", "discard")
+                        and not r.get("selected_count") and not r.get("selected_indices")
+                        and r.get("can_skip") == src.get("can_skip") and type(r.get("can_skip")) is bool
+                        and r.get("min_select") == src.get("min_select") == 1
+                        and r.get("max_select") == src.get("max_select") == 1
+                        and len(plan) == 1 and plan[0] is not None
+                        and DYNAMIC.fullmatch(names[i]), "仅支持明确的战斗单选入手后续打")
+            require(i == len(names) or names[i] == "end" or DYNAMIC.fullmatch(names[i]), "选牌后用 h、picked、find 或 e")
     if combat:
-        require(not hide and ch.visible(step.public_view(obs)["frame"]["raw"]), "意图不明，单步操作")
-        fight = []
+        require(not hide and ch.visible(initial), "意图不明，单步操作")
+        if m := POTION.fullmatch(names[0]):
+            cmd = step.resolve(obs, stamp, m[1])["command"]
+            args = cmd.get("args") or {}
+            require(cmd["action"] == "use_potion" and set(args) in ({"potion_index"}, {"potion_index","target_index"}),
+                    "p 后写当前使用药水的菜单号")
+            pots = [p for p in r["player"].get("potions") or [] if p.get("index") == args["potion_index"]]
+            require(len(pots) == 1 and pots[0].get("id") and pots[0].get("can_use") is True,
+                    "药水身份或可用性不明")
+            if "target_index" in args:
+                require(0 <= args["target_index"] < len(r["enemies"]), "特殊药水目标请单发")
+            moves[0] = args
+            i += 1
         while i < len(names) and names[i].isdecimal():
             args = step.resolve(obs, stamp, names[i])["command"].get("args") or {}
             slot = args.get("card_index")
-            require(type(slot) is int and 0 <= slot < len(r["hand"]) and slot not in used, "只用未打出、未选走的原手牌")
-            require(all(int(k[3:]) not in used for k in tokens[i][1] if k.startswith("fee")),
-                    "不能核对已离手牌的费用")
-            require(not any(r["hand"][slot].get(k) for k in ("costs_x", "star_costs_x", "shoot")),
-                    "X 费或射击请单发或用严格链末步")
+            require(type(slot) is int and 0 <= slot < len(r["hand"]) and slot not in used,
+                    "仅限原手牌且不能重复，首步用药写 p菜单号")
+            ch.combat_plan(obs, stamp, [(names[i], {})])
+            card = r["hand"][slot]
+            require(not card.get("shoot") and not card.get("star_costs_x"), "射击或星星 X 费请单发")
+            require(type(card.get("cost")) is int and card["cost"] >= 0, "费用不明")
+            if card.get("costs_x"):
+                require(i+1 == len(names) or names[i+1] == "end" or names[i+1] in ch.REWARDS,
+                        "X 费只能作最后一张牌，可接 e 或领奖")
+                require(i == 0 or tokens[i][1].get("e", 0) > 0, "中途 X 费需写 ?e=预计正能量")
             used.add(slot)
             moves[i] = args
-            fight.append((names[i], tokens[i][1]))
             i += 1
             start = i
             while i < len(names) and (m := K.fullmatch(names[i])):
@@ -131,24 +227,64 @@ def compile_plan(obs, stamp, command, hide):
                 if names[i:i+1] == ["confirm"]:
                     groups[start].append(None)
                     i += 1
-        require(fight, "请以首屏出牌菜单号开始")
-        if i < len(names) and names[i] in END:
-            require(i == len(names)-1 and (not groups or names[i] == "end"), "e 只放最后，选牌后不用 e!")
-            require(all(int(k[3:]) not in used for k in tokens[i][1] if k.startswith("fee")),
-                    "不能核对已离手牌的费用")
-            moves[i] = None
-            fight.append((names[i], tokens[i][1]))
-            i += 1
-        # Reuse strict syntax, menu, target and public condition validation.
-        ch.combat_plan(obs, stamp, [(n, dict(g)) for n, g in fight])
+        require(moves, "请以首屏出牌菜单号或 p药水菜单号开始")
+    if i and i < len(names) and (m := DYNAMIC.fullmatch(names[i])):
+        require(initial and ch.visible(initial), "需要选牌前的公开战斗画面")
+        if m["target"] is not None:
+            require(int(m["target"]) < len(initial["enemies"]), "目标不在场")
+        if not m["name"]:
+            require(not combat and len(groups[0]) == 1 and r["selection_context"]["source_zone"] in ("discard","deck"),
+                    "picked 仅接当前牌组或弃牌堆的战斗单选")
+            picked = r["cards"][groups[0][0]]
+            require(not any(c.get("id") == picked.get("id") for c in initial["hand"])
+                    and not any(picked.get(k) for k in ("costs_x", "shoot", "star_costs_x", "star_cost", "affliction"))
+                    and picked.get("target_type") in (("AnyEnemy",) if m["target"] is not None
+                                                     else ("Self", "AllEnemies", "None")),
+                    "首屏已有同 ID 牌，或选择牌和指定目标不符")
+        else:
+            require(not any(c.get("name") == m["name"] for c in initial["hand"]),
+                    "find 只用于首屏没有的新增牌")
+            require("cost" in tokens[i][1] or known_cost(initial, m["name"]) is not None,
+                    "找新牌须写完整名和 ?cost=费用，或首屏已有唯一已知费用")
+        moves[i] = {"dynamic": m}
+        i += 1
+    if i and i < len(names) and names[i] in END:
+        require(i == len(names)-1 and moves.get(i-1, {}) is not None, "e 只放最后")
+        require(names[i] == "end" or (combat and not groups and all("card_index" in a for a in moves.values())),
+                "用药、弹窗或找牌后不用 e!")
+        moves[i] = None
+        i += 1
     if i < len(names):
-        check_route(frame, names[i:], combat)
+        check_route(frame, names[i:], bool(moves))
+    live = set(range(len(r.get("hand") or [])))
     for j, (_, guard) in enumerate(tokens):
         if guard:
-            require(j in moves and combat and not {"rng", "out", "orb"}.intersection(guard),
-                    "f 仅支持出牌和结束前的当前值条件，转移条件用 chain")
-            ch.expand_power_suffixes(step.public_view(obs)["frame"]["raw"], guard)
+            require(j in moves and not {"rng", "out", "orb"}.intersection(guard),
+                    "f 仅核对当前值，转移条件用 chain")
+            require("loss" not in guard or (names[j] == "end" and guard["loss"] > 0), "loss 只接普通 e，须为正数")
+            require("cost" not in guard or DYNAMIC.fullmatch(names[j]), "cost 只接 picked 或 find")
+            require(initial or not any("." in k or k.startswith(("s","t","r")) for k in guard), "缺少战斗首屏")
+            ch.expand_power_suffixes(initial or {}, guard)
+            ch.validate_guard(initial or r, initial or r, guard, j)
+            for k in guard:
+                if k.startswith("fee"):
+                    slot = int(k[3:])
+                    require(j and slot in live and not r["hand"][slot].get("costs_x"),
+                            "费用只能核对尚未离手的首屏定费手牌")
+        if j in moves and moves[j] and "card_index" in moves[j]:
+            live.discard(moves[j]["card_index"])
+        if j in groups:
+            live.difference_update(groups[j])
     return names, [g for _, g in tokens], moves, groups
+
+
+def known_cost(raw, name):
+    costs = {c.get("cost") for c in (raw.get("hand") or []) + (raw["player"].get("deck") or [])
+             if c.get("name") == name and not c.get("costs_x")}
+    if len(costs) == 1:
+        cost = costs.pop()
+        if type(cost) is int and cost >= 0:
+            return cost
 
 
 def identity(card):
@@ -203,6 +339,9 @@ def check_combat(before, r, guard):
 
 
 def route_token(frame, name):
+    if name == "shop":
+        require(frame["screen"] == "SHOP" and frame["raw"].get("decision") == "navigation", "未到商店入口")
+        return ch.one(frame, "ui_open_shop")
     if name.isdecimal():
         return name
     if name in REST:
@@ -215,18 +354,28 @@ def route_token(frame, name):
 
 
 class Sequence:
-    def __init__(self, obs, stamp, command, hide):
-        self.names, self.guards, self.moves, self.groups = compile_plan(obs, stamp, command, hide)
+    def __init__(self, obs, stamp, command, hide, anchor=None):
+        origin, played = anchor if anchor else (None, None)
+        self.names, self.guards, self.moves, self.groups = compile_plan(obs, stamp, command, hide, origin)
         self.first = step.public_view(obs, hide)
         f = self.first["frame"]
         raw = f["raw"]
         self.original = raw.get("hand") if f["screen"] == "COMBAT" else raw.get("cards")
         self.cards = list(self.original or [])
         self.slots = list(range(len(self.cards)))
-        self.before = raw if f["screen"] == "COMBAT" else None
+        self.initial = raw if f["screen"] == "COMBAT" else origin
+        self.before = self.initial
+        self.rewards = f if f["screen"] == "REWARD" else None
+        self.from_pool = (raw.get("selection_context") or {}).get("source_zone") in ("deck", "discard")
+        if f["screen"] == "CARD_SELECTION" and self.moves and origin:
+            same_scene(origin, raw, "")
+            require(origin["context"]["round"] == raw["context"]["round"]
+                    and raw["player"]["hp"] >= origin["player"]["hp"], "选牌前后回合或血量变化")
+            self.remaining = [card for i, card in enumerate(origin["hand"]) if i != played]
         self.plays = []
         self.picker = None
-        self.group_attack = False
+        self.group_attack = bool(origin and played is not None and len(origin["enemies"]) > 1
+                                 and origin["hand"][played].get("target_type") == "AllEnemies")
         self.drawn = False
 
     def enter_picker(self, frame, i):
@@ -251,8 +400,42 @@ class Sequence:
             for k in sorted((x for x in plan if x is not None), reverse=True):
                 self.slots.pop(k)
                 self.cards.pop(k)
+            if self.from_pool and self.moves and not start:
+                self.cards = self.remaining
+                self.slots = [None] * len(self.cards)
             self.picker = None
         return token
+
+    def returned(self, r, m, guard):
+        """Resolve by exact public face. No slot fallback or choice between copies."""
+        if m["name"]:
+            name = m["name"]
+            cost = guard.get("cost", known_cost(self.initial, name))
+            def matches(card):
+                return card.get("name") == name
+        else:
+            first = self.first["frame"]["raw"]
+            picked = first["cards"][self.groups[0][0]]
+            cost = guard.get("cost", picked.get("cost"))
+            def matches(card):
+                return card.get("id") == picked["id"]
+        require(not any(matches(c) for c in self.initial["hand"]), "首屏已有同名牌，不能确认新入手牌")
+        found = [(n,c) for n,c in enumerate(r["hand"]) if matches(c)]
+        require(len(found) == 1, "未找到唯一匹配的入手牌")
+        pos, card = found[0]
+        require(card.get("id") and card.get("index", pos) == pos and card.get("cost") == cost
+                and type(cost) is int and cost >= 0 and not card.get("costs_x") and not card.get("star_cost")
+                and not card.get("affliction"), "入手牌费用或牌面不符")
+        if not m["name"]:
+            require(identity(picked) == identity(card), "入手牌与所选牌的公开牌面不符")
+        else:
+            require(not card.get("enchantment") and not card.get("enchantments"),
+                    "新牌有附魔，请单独核对")
+        require(self.slots[pos] is None, "仅查找新增手牌")
+        args = {}
+        if m["target"] is not None:
+            args["target_index"] = int(m["target"])
+        return pos, args
 
     def combat(self, view, i):
         f = view["frame"]
@@ -268,11 +451,20 @@ class Sequence:
         self.slots.extend([None] * len(extra))
         self.cards = list(r["hand"])
         now = {(f"fee{self.slots.index(int(k[3:]))}" if k.startswith("fee") else k): v
-               for k, v in guard.items()}
+               for k, v in guard.items() if k not in ("cost", "loss")}
         args = self.moves[i]
+        if args and "potion_index" in args:
+            ch.matches(r, now)
+            return ch.one(f, "use_potion", **args)
         if args is None:
-            require(not any(c.get("id") in step.END_DAMAGE or c.get("affliction") for c in self.cards),
-                    "回合末效果需复核")
+            loss = guard.get("loss", 0)
+            require(not any(c.get("affliction") for c in self.cards), "回合末效果需复核")
+            effects = [c for c in self.cards if c.get("id") in step.END_DAMAGE]
+            if effects or loss:
+                values = [(c.get("stats") or {}).get("damage") for c in effects]
+                require(loss and all(c["id"] in ("CARD.BURN", "CARD.INFECTION") for c in effects)
+                        and all(type(v) is int and v > 0 for v in values) and sum(values) == loss,
+                        "仅可明确核对灼伤、感染面值合计 e?loss=N")
             forgo = None
             if self.names[i] == "end!":
                 require(not self.drawn, "出现新手牌，请复核后结束")
@@ -281,14 +473,24 @@ class Sequence:
                         and all(c.get("cost") == self.original[k].get("cost")
                                 for k, c in zip(self.slots, self.cards)), "余牌费用或药水变化")
                 forgo = (self.first, self.plays)
-            return ch.combat_token(view, None, now, forgo=forgo)
-        slot = args["card_index"]
-        pos = self.slots.index(slot)
+            return ch.combat_token(view, None, now, forgo=forgo, known_loss=loss)
+        if "dynamic" in args:
+            pos, args = self.returned(r, args["dynamic"], guard)
+        else:
+            slot = args["card_index"]
+            pos = self.slots.index(slot)
+            require(self.cards[pos]["cost"] == self.original[slot]["cost"] or f"fee{pos}" in now,
+                    "原牌费用变化")
         card = self.cards[pos]
         require(type(card.get("cost")) is int and card["cost"] >= 0 and card.get("can_play") is True
-                and not any(card.get(k) for k in ("costs_x", "star_costs_x", "shoot"))
-                and (card["cost"] == self.original[slot]["cost"] or f"fee{pos}" in now),
-                "原牌费用或可用性变化")
+                and not any(card.get(k) for k in ("star_costs_x", "shoot")), "费用或可用性变化")
+        if card.get("costs_x"):
+            require(self.first["frame"]["screen"] == "COMBAT" and type(r["context"]["energy"]) is int
+                    and r["context"]["energy"] > 0, "X 费须有明确正能量且从战斗首屏绑定")
+        if card.get("star_cost"):
+            stars = r["context"].get("stars")
+            require(type(stars) is int and type(card["star_cost"]) is int
+                    and 0 < card["star_cost"] <= stars, "星数不明或不足")
         if self.group_attack:
             self.group_attack = not all(f"t{j}" in guard for j in range(len(r["enemies"])))
             require(not self.group_attack or "target_index" not in args, "群攻后需核对单体目标")
@@ -315,7 +517,19 @@ class Sequence:
                 require(first["context"]["round"] == frame["raw"]["context"]["round"]
                         and first["player"]["hp"] <= frame["raw"]["player"]["hp"], "回合或血量变化")
             return self.combat(view, i)
-        return route_token(frame, self.names[i])
+        name = self.names[i]
+        if name == "pass-card":
+            return ch.pass_card(self.first["frame"], frame)
+        if name in ch.REWARDS:
+            if self.rewards is None:
+                self.rewards = frame
+            claimed = self.names[:i].count(name)
+            prior = ch.reward_id(self.rewards, name)
+            # Newly revealed card rewards can only be opened, never selected.
+            if prior or name != "card":
+                require(prior[claimed:] == ch.reward_id(frame, name), "奖励内容变化")
+            return ch.navigation(frame, name, self.names[i:].count(name))
+        return route_token(frame, name)
 
     def pending(self, view, after, option, j):
         if not ready(after) or not ch.advanced(view, after):
@@ -333,8 +547,8 @@ class Sequence:
         return ch.pending_map(view, after, option, self.names[j])
 
 
-def run(api, obs, stamp, command, hide=False):
-    seq = Sequence(obs, stamp, command, hide)
+def run(api, obs, stamp, command, hide=False, anchor=None):
+    seq = Sequence(obs, stamp, command, hide, anchor)
     total = len(seq.names)
     for i, name in enumerate(seq.names):
         view = step.public_view(obs, hide)

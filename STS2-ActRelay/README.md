@@ -54,7 +54,7 @@
 
 ## 现场操作
 
-- [短速查](../sts2-play/references/turn.md)和[详细命令](../sts2-play/references/commands.md)适用于两种显示。每次只发一行，等独立 § 或退出标志。普通和轻量共用 `f` 条件连发与 `chain` 严格检查。例子见 [PLAYER.md](PLAYER.md)。
+- [短速查](../sts2-play/references/turn.md)和[详细命令](../sts2-play/references/commands.md)适用于两种显示。每次只发一行，等独立 § 或退出标志。普通和轻量共用 `f` 条件连发与 `chain` 严格检查。例子见 [PLAYER.md](PLAYER.md)。接手时最多显示 4 张反复查过且当前牌面仍匹配的基础牌文。用 `known` 补查，改费和临时效果看当前预览。
 - 水晶球面板按当前菜单逐次占卜。每次重看格子编号，领奖返回后只在出现 `finish_sphere` 时结束。页面和回执已变化时不要再发离开奖励。出现缺幕号提示需检查运行中的桥接版本，不能猜幕号或跳过检查。
 - 用户允许且启用原房间重打时，由原 Player 在稳定战斗内发 `sl 原因和改法`。控制台核对新会话、房间起手和记录后自动计一次，原段继续。严格无 SL 局不启用。技术中断另记，详见[重打规则](../sts2-play/references/runtime.md#单人原房间重打)。
 - 保留本局的 `.relay.json`、`.relay.lock`、`manual-trajectory.jsonl`、`console-sample.jsonl` 和 `.play-notes.json` 直到归档。不要将已运行的副本当作工具包分发。

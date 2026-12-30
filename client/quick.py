@@ -1,5 +1,7 @@
 """Manual single-player console, bound to the last displayed observation."""
 import argparse
+import hashlib
+import json
 import re
 
 import brief
@@ -17,6 +19,9 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
 简 轻量 #编号:牌名 仅在本段短屏代指相同牌面，不能用 # 下指令。brief 展开\n简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
+续 f c2 picked@0 战斗牌组或弃牌单选入手后打敌0，f 1 find:打击+@0?cost=1 只打唯一新增牌。known 查本局基础牌文
+验 f p6 1 先用药水菜单6。X费末牌可接 e 或领奖，中途 X 费要写 ?e=数。e?loss=3 核对感染、灼伤面值
+奖 f g potion relic card 或 f c2 next map:2:3:RestSite smith 火堆升级后选路。只写已决定且存在的动作
 续 f 1 3 e 首屏菜单，容许末尾抽牌和计数变化。f 1 k2 3 弹窗选原手牌槽2。f 1 g card 仅胜利后领金币开卡奖
 验 f 1 3?e=1,b=5 e 核对当前值。e! 放弃已知余牌，抽牌或选牌后不可用。严格预测用 chain
 停 chain 2 end! 明确放弃已知余牌和费用。新动作、异常或可见致死时停。普通 end 仍严格。batch 为战斗别名
@@ -90,17 +95,89 @@ def ready_picker(previous, room, raw, status):
                  or re.fullmatch(r"已提交(\d+)/\1 pending decision_available", status or "") is not None))
 
 
-def submit(api, obs, stamp, command, hide=False):
-    if command.startswith(FLOW_PREFIXES):
+class CardNotes:
+    """Remember consulted public faces, never store previews, tooltip text or decisions."""
+    def __init__(self):
+        self.hits = {}
+
+    @staticmethod
+    def face(card):
+        if not card.get("id") or not card.get("name") or not card.get("description"):
+            return None
+        # Only regenerate a note if the current public base face still matches.
+        keys = ("id", "name", "type", "upgraded", "cost", "star_cost", "costs_x", "star_costs_x",
+                "target_type", "description", "stats", "keywords", "affliction", "enchantment", "runtime_specs")
+        value = json.dumps([card.get(k) for k in keys], sort_keys=True)
+        return hashlib.sha256(value.encode()).hexdigest()[:24]
+
+    def remember(self, view, query):
+        words = query.split()
+        if not words or words[0] not in ("card", "detail"):
+            return
+        f = view["frame"]
+        raw = f.get("raw") or {}
+        pools = dict(h=raw.get("hand"), d=(raw.get("player") or {}).get("deck"),
+                     c=raw.get("cards") if f["screen"] == "CARD_SELECTION" else None)
+        for word in words[1:]:
+            if not re.fullmatch(r"[hdc]\d{1,6}", word):
+                continue
+            cards = pools[word[0]] or []
+            slot = int(word[1:])
+            if slot < len(cards) and (key := self.face(cards[slot])):
+                self.hits[key] = min(999, self.hits.pop(key, 0) + 1)
+                if len(self.hits) > 64:
+                    del self.hits[next(iter(self.hits))]
+
+    def restore(self, data):
+        if isinstance(data, dict):
+            self.hits = {k: v for k, v in list(data.items())[-64:]
+                         if re.fullmatch("[0-9a-f]{24}", k) and type(v) is int and 1 <= v <= 999}
+
+    def show(self, view, *, handoff=False):
+        r = view["frame"].get("raw") or {}
+        faces = {}
+        for card in (r.get("player") or {}).get("deck") or []:
+            key = self.face(card)
+            if key in self.hits and (not handoff or self.hits[key] >= 2):
+                faces[key] = card
+        lines = []
+        for key in sorted(reversed(faces), key=self.hits.get, reverse=True):
+            card = faces[key]
+            text, _ = brief.fill_numbers(brief.g.card_text(card), card)
+            if not text or "{" in text or "}" in text or len(text) > 96:
+                continue
+            lines.append(f"{card['name']} {text}")
+            if len(lines) >= (4 if handoff else 12):
+                break
+        if lines:
+            print("本局查过的基础牌文，实战数值看当前预览")
+            print(*lines, sep="\n")
+        elif not handoff:
+            print("本局暂无可复用的完整牌文")
+
+
+class NotSent(ValueError):
+    """Local validation failed before handing any action to the bridge."""
+
+
+def submit(api, obs, stamp, command, hide=False, *, anchor=None):
+    # Both navigation spellings use the same validator for extended room steps.
+    extended = (command.startswith("chain ") and obs["frame"]["screen"] != "COMBAT"
+                and any(w in ("heal", "smith", "shop", "lift", "g", "ok") or w.startswith("card:")
+                        or (w == "next" and command.startswith("chain c")) for w in command.split()[1:]))
+    if command.startswith(FLOW_PREFIXES) or extended:
         try:
             import flow
         except ModuleNotFoundError as exc:
             raise ValueError("f 需要完整新版 client，检查 flow.py") from exc
-        return flow.run(api, obs, stamp, command, hide)
+        return flow.run(api, obs, stamp, command, hide, anchor)
     if command.startswith(("chain ", "batch ")):
         return chains.run(api, obs, stamp, command, hide)
     if not command.startswith("seq "):
-        option = step.resolve(obs, stamp, command)
+        try:
+            option = step.resolve(obs, stamp, command)
+        except (ValueError, IndexError) as exc:
+            raise NotSent(str(exc)) from exc
         status = api.apply(obs, option)
         return api.get(ready=True), status
     if hide:
@@ -148,6 +225,31 @@ def changed_fields(previous, current):
     return "、".join(changed[:4]) or ("其他公开字段" if before != after else "公开字段相同，凭据已变")
 
 
+class LastAction:
+    """Keep the actual last submission, including the last step of a chain."""
+    def __init__(self, api):
+        self.api = api
+        self.last = None
+
+    def __getattr__(self, name):
+        return getattr(self.api, name)
+
+    def apply(self, obs, option):
+        self.last = (obs, option["command"])
+        return self.api.apply(obs, option)
+
+    def picker_origin(self, after):
+        if self.last is None:
+            return
+        before, cmd = self.last
+        if (before["frame"]["screen"] != "COMBAT" or cmd["action"] not in ("play_card", "use_potion")
+                or not chains.advanced(before, after)):
+            return
+        origin = step.public_view(before)["frame"]["raw"]
+        if chains.visible(origin):
+            return origin, cmd["args"].get("card_index")
+
+
 class Console:
     def __init__(self, api, hide=False, reward_text=False, *, lean=False):
         self.lean = lean and not hide
@@ -162,11 +264,31 @@ class Console:
         self.aliases = {}
         self.lean_count = 0
         self.pick_text = None
+        self.pick_source = None
+        self.notes = CardNotes()
+
+    def inspect(self, view, query):
+        if query == "known":
+            return self.notes.show(view)
+        brief.inspect(view, query)
+        if not self.hide:
+            self.notes.remember(view, query)
+
+    def interact(self, command):
+        """TTY only. A rejected local choice may refresh, never retry."""
+        try:
+            self.handle(command)
+        except NotSent as exc:
+            self.stamp = None
+            print("未提交 ·", str(exc)[:150], "请按刷新后的菜单决定")
+            self.handle("brief")
 
     def handle(self, command, explicit=None):
         if command == "help":
             print(HELP)
             return
+        if explicit is None and command.startswith("brief >> "):
+            command = "look brief | " + command[9:]
         if explicit is None and re.fullmatch(r"c[0-9]{1,6}", command):
             command = "card " + command  # lookup, never a selection
         follow = []
@@ -181,10 +303,11 @@ class Console:
                 named = False
         if sep and (named or head.isdecimal() or head == "end" or head.startswith(CHAIN_PREFIXES)):
             follow = [q.strip() for q in tail.split("|")]
+            follow = ["card " + q if re.fullmatch(r"r[0-9]{1,6}", q) else q for q in follow]
             if not 1 <= len(follow) <= 8 or not all(re.fullmatch(
-                    r"(?:map|deck(?: all)?|relics|piles|resources|choices|event|power(?: [^>|]+)?"
+                    r"(?:map|full|deck(?: all)?|known|relics|piles|resources|choices|event|power(?: [^>|]+)?"
                     r"|card(?: (?:[hcdpra]|sr|sp)[0-9]{1,6})+)", q) for q in follow):
-                raise ValueError(">> 后仅允许 1~8 项只读查询")
+                raise NotSent(">> 后仅允许 1~8 项只读查询，查遗物用 >> card r0 r1")
             command = head
         read = getattr(self.api, "get_for_read", None)
         if not self.hide and callable(read) and (
@@ -209,7 +332,15 @@ class Console:
                 print("未提交 ·", reason)
             else:
                 try:
-                    obs, status = submit(self.api, obs, seen, command, self.hide)
+                    trace = LastAction(self.api)
+                    source = self.pick_source if self.pick_source and self.pick_source[0] == stamp else None
+                    obs, status = submit(trace, obs, seen, command, self.hide,
+                                         anchor=source[1] if source else None)
+                    self.pick_source = None
+                    if (not self.hide and obs["frame"]["screen"] == "CARD_SELECTION"
+                            and ((obs["frame"].get("raw") or {}).get("selection_context") or {}).get("in_combat")):
+                        if origin := trace.picker_origin(obs):
+                            self.pick_source = (step.key(obs), origin)
                 except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
                     if not command.startswith(CHAIN_PREFIXES) or explicit is not None:
                         raise
@@ -242,7 +373,7 @@ class Console:
                     if query == "brief":
                         brief.overview(view)
                     else:
-                        brief.inspect(view, query)
+                        self.inspect(view, query)
                 except ValueError as exc:
                     # A bad slot in a read-only query must never sign an unseen frame.
                     if self.stamp != stamp or not view["control"]["ready"]:
@@ -334,7 +465,7 @@ class Console:
                     return
             for q in follow:
                 try:
-                    brief.inspect(view, q)
+                    self.inspect(view, q)
                 except (ValueError, IndexError, KeyError, TypeError):
                     print("附查不可用", q, "动作已完成，勿重发")
 
@@ -359,7 +490,7 @@ def main():
     if args.loop:
         print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
         print("药同前、敌0表示沿用已知名称。菜单重看。c0~2表示连续相同候选，附同沿用本行附魔名。")
-        print("条件连发 f 1 3 e、f 1 k2 3。严格用 chain 1 3 或 chain gold card。链尾 end! 明确放弃已知余牌和费用。严格链抽牌放最后。?h2.cost=0 核对首屏手牌2，?rng=4 核对额外4伤。中断勿重发。")
+        print("条件连发 f 1 3 e、f 1 k2 3、f c2 picked@0。known 查已知牌文。严格用 chain 1 3 或 chain gold card。链尾 end! 明确放弃已知余牌和费用。严格链抽牌放最后。?h2.cost=0 核对首屏手牌2，?rng=4 核对额外4伤。中断勿重发。")
         print("输出未齐可单独发 . 收尾，等上条结束符。· 仅表示控制台已读到点号。")
     if args.loop and args.lean and not args.hide_intents:
         print("短屏沿用未变状态、药名和 #长牌名。菜单和目标看本屏，brief 展开。")
@@ -375,7 +506,10 @@ def main():
                 if console.stamp != step.key(fresh):
                     raise SystemExit("恢复后画面已变，停止并重新核对")
             else:
-                console.handle(command, args.stamp)
+                if args.loop and args.stamp is None:
+                    console.interact(command)
+                else:
+                    console.handle(command, args.stamp)
         except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
             console.stamp = None
             hint = "先 brief 核对，勿自动重发"
