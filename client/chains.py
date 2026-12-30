@@ -17,15 +17,61 @@ def _unique(pairs):
     return obj
 
 
-def tokens_for(command):
+NOTES = {"哇": "Wah", "啾": "Cho", "叽": "Ki"}
+
+
+def panel_after(raw, text):
+    old = raw.get("fool")
+    match = re.fullmatch(r"([0-9]+)/(无|[哇啾叽]{1,3})", text)
+    require(match and isinstance(old, dict)
+            and set(old) == {"arrow_slots", "available_arrows", "melodies", "melody_count"}
+            and type(old["arrow_slots"]) is int and int(match[1]) <= old["arrow_slots"],
+            "在下一步写预期箭数与完整旋律，如 2~1/哇啾")
+    notes = [] if match[2] == "无" else [NOTES[c] for c in match[2]]
+    return dict(old, available_arrows=int(match[1]), melodies=notes, melody_count=len(notes))
+
+
+def countdowns(raw, text):
+    result = {}
+    for key in text.split(","):
+        require(re.fullmatch(r"(?:p|t[0-9]+)\.\*?[\w-]+", key), "dec 需要公开状态名")
+        bound = {key: 0}
+        expand_power_suffixes(raw, bound)
+        key = next(iter(bound))
+        found = power_matches(raw, key)
+        require(len(found) == 1, "递减状态不唯一")
+        value = found[0].get("visible_amount", found[0].get("amount"))
+        require(type(value) is int and key not in result, "递减值不明或重复")
+        result[key] = value
+    return result
+
+
+def tokens_for(command, raw=None):
     """Optional exact resource projection follows the guarded action as JSON."""
     rest = command.partition(" ")[2].strip()
+    dec = {}
+    if rest.startswith("dec="):
+        require(raw is not None, "dec 仅限公开战斗")
+        head, _, rest = rest.partition(" ")
+        dec = countdowns(raw, head[4:])
+        rest = rest.lstrip()
     tokens = []
     while rest:
         pieces = rest.split(None, 1)
         word = pieces[0]
         rest = pieces[1] if len(pieces) == 2 else ""
-        name, guard = parse(word)
+        text, sep, panel = word.partition("~")
+        name, guard = parse(text)
+        if sep:
+            require(raw is not None and tokens, "面板条件只能写在之后的战斗动作上")
+            guard["fool"] = panel_after(raw, panel)
+        if tokens and dec:
+            expand_power_suffixes(raw, guard)
+            for key, value in dec.items():
+                same = [k for k in guard if "." in k and k.split(".")[0] == key.split(".")[0]
+                        and power_matches(raw, k) == power_matches(raw, key)]
+                require(not same and value > len(tokens), "递减条件重复或将归零，需单独核对")
+                guard[key] = value - len(tokens)
         if rest.startswith("{"):
             obj, end = json.JSONDecoder(object_pairs_hook=_unique).raw_decode(rest)
             require(end == len(rest) or rest[end].isspace(), "面板条件后需要空格")
@@ -76,15 +122,21 @@ def parse(token):
     guard = {}
     if sep:
         for part in tail.split(","):
+            fee = re.fullmatch(r"h(0|[1-9][0-9]*)\.cost=([0-9]+)", part)
+            if fee:
+                key = "fee" + fee[1]
+                require(key not in guard, "重复手牌费用条件")
+                guard[key] = int(fee[2])
+                continue
             orb = re.fullmatch(r"orb=([\w-]+):(-?\d+):(-?\d+)", part)
             if orb:
                 require("orb" not in guard, "只能核对一个新增球")
                 guard["orb"] = (orb[1], int(orb[2]), int(orb[3]))
                 continue
-            m = re.fullmatch(r"(e|b|hp|stars|out|r(?:0|[1-9][0-9]*)|t\d+|s\d+|(?:p|t\d+)\.\*?[\w-]+)=(\d+|-[1-9]\d*|off)", part)
+            m = re.fullmatch(r"(e|b|hp|stars|out|rng|r(?:0|[1-9][0-9]*)|t\d+|s\d+|(?:p|t\d+)\.\*?[\w-]+)=(\d+|-[1-9]\d*|off)", part)
             require(
                 m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
-                "条件用 e,b,hp,stars,out,r0,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
+                "条件用 e,b,hp,stars,out,r0,t0,s0,h3.cost,rng 或 p.Dexterity=-1、t0.Weak=off",
             )
             guard[m[1]] = None if m[2] == "off" else int(m[2])
     return name, guard
@@ -149,10 +201,14 @@ def matches(raw, guard):
         values[f"t{n}"] = enemy["hp"]
         values[f"s{n}"] = enemy["block"]
     for k, value in guard.items():
-        if k in ("out", "orb"):
+        if k in ("out", "orb", "rng"):
             # Checked against the exact transition in changed_as_planned.
             continue
-        if k in RESOURCES:
+        if k.startswith("fee"):
+            i = int(k[3:])
+            require(i < len(raw["hand"]) and raw["hand"][i].get("cost") == value,
+                    f"当前 h{i} 费用不符")
+        elif k in RESOURCES or k == "fool":
             require(k in raw and raw[k] == value, f"{k} 面板变化")
         elif "." in k:
             power_condition(raw, k, value)
@@ -274,6 +330,7 @@ def _same(expected, actual, reasons):
             ("enemies", "敌人"),
             ("player", "自身"),
             ("context", "回合或资源"),
+            ("fool", "箭与旋律"),
             ("front", "front"),
             ("spear", "spear"),
             ("clocks", "clocks"),
@@ -371,14 +428,61 @@ def preview_damage(card, stats):
     return 0
 
 
-def changed_as_planned(before, after, args, guard=None, basic=False, reasons=None):
+def refresh_numeric_preview(card, actual):
+    """Only unplanned cards. Never accept new targets, unknown stats or hit counts."""
+    def accept(old, new):
+        if not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys():
+            return
+        for key in ("damage", "block", "calculateddamage", "calculatedblock"):
+            if key in old and all(whole_preview(v) and v >= 0 for v in (old[key], new[key])):
+                old[key] = new[key]
+    accept(card.get("preview_stats"), actual.get("preview_stats"))
+    for a,b in zip(card.get("preview_by_target") or [], actual.get("preview_by_target") or []):
+        if isinstance(a,dict) and isinstance(b,dict) and type(a.get("enemy_index")) is int:
+            accept(a.get("stats"), b.get("stats"))
+
+
+def remaining_slots(size, rest):
+    slots = list(range(size))
+    protected = set()
+    for action, _ in rest:
+        if action is not None:
+            protected.add(slots.pop(action["card_index"]))
+    return protected
+
+
+def bonus_hit(enemies, observed, damage):
+    """One explicit extra hit after the deterministic hits. Final full comparison still required."""
+    if type(damage) is not int or damage <= 0 or len(enemies) != len(observed):
+        return False
+    changed = [(a,b) for a,b in zip(enemies,observed) if (a["hp"],a["block"]) != (b["hp"],b["block"])]
+    if len(changed) != 1:
+        return False
+    e, new = changed[0]
+    hp = e["hp"] - max(0, damage - e["block"])
+    shield = max(0, e["block"] - damage)
+    if hp <= 0 or hp != new["hp"] or shield != new["block"]:
+        return False
+    e.update(hp=hp, block=shield)
+    return True
+
+
+def changed_as_planned(before, after, args, guard=None, basic=False, reasons=None, *, protected=None):
     """Match a public deterministic transition, including all untouched state."""
     if not advanced(before, after) or after["frame"]["screen"] != "COMBAT":
+        if reasons is not None:
+            reasons.append("界面转至 " + str(after["frame"].get("screen","?")))
         return False
     r = copy.deepcopy(before["frame"]["raw"])
     actual = after["frame"]["raw"]
     guard = guard or {}
     if not basic:
+        if "fool" in guard:
+            if not isinstance(actual.get("fool"), dict) or actual["fool"] != guard["fool"]:
+                if reasons is not None:
+                    reasons.append("箭或旋律不符")
+                return False
+            r["fool"] = guard["fool"]
         for key in RESOURCES.keys() & guard.keys():
             if key not in r or type(r[key]) is not RESOURCES[key]:
                 return False
@@ -490,7 +594,13 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         e["hp"] = guard.get(f"t{i}", hp - max(0, hit - shield))
         e["block"] = guard.get(f"s{i}", max(0, shield - hit))
         if e["hp"] <= 0 or e["hp"] > hp:
+            if reasons is not None:
+                reasons.append(f"t{i}预计致死或血量异常，重看目标")
             return False
+    if not basic and "rng" in guard and not bonus_hit(r["enemies"], actual.get("enemies") or [], guard["rng"]):
+        if reasons is not None:
+            reasons.append("额外单次伤害不符或致死")
+        return False
     block = stats.get("block", 0)
     if (not basic and "b" in guard and type(guard["b"]) is int and guard["b"] >= 0
             and type(block) is float and 0 <= block < 2**53):
@@ -505,6 +615,10 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
         r["player"]["block"] = guard.get("b", r["player"]["block"] + int(block))
     for i, c in enumerate(r["hand"]):
         c["index"] = i
+        if not basic and f"fee{i}" in guard:
+            c["cost"] = guard[f"fee{i}"]
+        if not basic and protected is not None and i not in protected and i < len(actual.get("hand") or []):
+            refresh_numeric_preview(c, actual["hand"][i])
         # Losing affordability also disables unplayed expensive cards.
         if (
             c.get("can_play")
@@ -552,6 +666,8 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
     if not basic:
         dest = actual.get(pile) or []
         if len(dest) != len(r[pile]) + 1:
+            if reasons is not None:
+                reasons.append("能力牌需标明状态" if card.get("type") == "Power" else "离手去向或牌堆张数变化")
             return False
         if "out" in guard:
             card["cost"] = guard["out"]
@@ -571,6 +687,23 @@ def combat_plan(obs, stamp, tokens):
     result, used = [], []
     for j, (name, guard) in enumerate(tokens):
         expand_power_suffixes(public, guard)
+        # Translate initial hand slots to positions *before* this move.
+        for key in list(guard):
+            if not key.startswith("fee"):
+                continue
+            slot = int(key[3:])
+            require(j and slot < len(public["hand"]) and slot not in used, "费用条件只能检查尚在手中的首屏牌")
+            c = public["hand"][slot]
+            require(c.get("id") and c.get("index",slot) == slot and type(c.get("cost")) is int
+                    and c["cost"] >= 0 and not c.get("costs_x"), "费用不明或 X 费")
+        # Remap simultaneously, even when two slots overlap after removal.
+        fees = {f"fee{i-sum(k < i for k in used)}": guard.pop(f"fee{i}")
+                for i in range(len(public["hand"])) if f"fee{i}" in guard}
+        guard.update(fees)
+        if "rng" in guard:
+            require(j and guard["rng"] > 0 and name not in ("end","end!")
+                    and public["enemies"] and not any(re.fullmatch(r"[ts]\d+",k) for k in guard),
+                    "rng 只检查前一步一次非致死额外伤害，不与敌血盾条件或结束合用")
         require(j or "out" not in guard, "out 只能检查上一步离手的牌")
         if "orb" in guard:
             require(j and isinstance(raw.get("orbs"), list) and type(raw.get("orb_capacity")) is int
@@ -589,8 +722,8 @@ def combat_plan(obs, stamp, tokens):
                 require(guard[key] > 0, "击杀后请重新观察")
             match = re.match(r"[ts](\d+)", key)
             require(not match or int(match[1]) < len(raw["enemies"]), "条件目标不在场")
-        if name == "end":
-            require(j == len(tokens) - 1, "end 只能放在最后")
+        if name in ("end", "end!"):
+            require(j == len(tokens) - 1, "end 或 end! 只能放在最后")
             result.append((None, guard))
             continue
         require(name.isdecimal(), "战斗用首帧出牌菜单号")
@@ -621,20 +754,49 @@ def combat_plan(obs, stamp, tokens):
     return result
 
 
-def combat_token(view, args, guard):
+def forgo_known(first, view, plays):
+    """The player explicitly declined the original options. Never decline a new one."""
+    raw = view["frame"]["raw"]
+    require(not any(raw.get(k) for k in ("combat_panels", "commands", "commands_unavailable")),
+            "存在额外面板或行动")
+    slots = list(range(len(first["frame"]["raw"]["hand"])))
+    for move, _ in plays:
+        slots.pop(move["card_index"])
+    known = [o["command"] for o in first["frame"]["options"]]
+    for opt in view["frame"]["options"]:
+        cmd = opt["command"]
+        if cmd["action"] == "play_card":
+            k = cmd["args"]["card_index"]
+            require(type(k) is int and 0 <= k < len(slots), "手牌槽变化")
+            cmd = dict(cmd, args=dict(cmd["args"], card_index=slots[k]))
+        else:
+            require(cmd["action"] in ("end_turn", "use_potion", "discard_potion"), "出现其他行动")
+        require(cmd in known, "新增手牌、目标或药水行动")
+    prior = set(step.hand_effects(first, dense=True))
+    for warning in step.hand_effects(view, dense=True):
+        require(warning in prior or warning.startswith("E0仍能出 h"), "新手牌或回合末提示")
+    require(not any(c.get("id") in step.END_DAMAGE or c.get("affliction") for c in raw["hand"]),
+            "回合末效果需复核")
+
+
+def combat_token(view, args, guard, *, forgo=None):
     f = view["frame"]
     r = f["raw"]
     require(f["screen"] == "COMBAT" and visible(r), "画面变化或意图不明")
     matches(r, guard)
     if args is not None:
         return one(f, "play_card", **args)
-    require(
-        r["context"]["energy"] == 0
-        and not (r.get("combat_panels") or r.get("commands") or r.get("commands_unavailable"))
-        and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
-        "有费用或其他动作，请复核后单发 end",
-    )
-    require(not any(step.hand_effects(view)), "存在特殊状态或手牌提示，请单独决定结束")
+    if forgo is not None:
+        first, plays = forgo
+        forgo_known(first, view, plays)
+    else:
+        require(
+            r["context"]["energy"] == 0
+            and not (r.get("combat_panels") or r.get("commands") or r.get("commands_unavailable"))
+            and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
+            "有费用或其他动作，请复核后单发 end",
+        )
+        require(not any(step.hand_effects(view)), "存在特殊状态或手牌提示，请单独决定结束")
     damage = 0
     for e in r["enemies"]:
         for a in e["intents"]:
@@ -969,15 +1131,18 @@ def unchanged_group_health(raw, after, args):
 
 def run(api, obs, stamp, command, hide=False):
     """Validate the entire syntax first, then resolve one action per fresh observation."""
-    tokens = tokens_for(command)
-    require(2 <= len(tokens) <= 12, "chain 需要 2~12 个明确动作")
     require(normal(obs) and stamp == step.key(obs), "首帧不可用或已变化")
     first = obs["frame"]
-    names = [name for name, _ in tokens]
     combat = first["screen"] == "COMBAT"
+    require(combat or not command.startswith("batch "), "batch 仅用于战斗，其他操作用 chain")
+    initial = step.public_view(obs, hide) if combat else None
+    if combat:
+        require(not hide and visible(initial["frame"]["raw"]), "隐藏意图或意图不明，单步操作")
+    tokens = tokens_for(command, initial["frame"]["raw"] if combat else None)
+    require(2 <= len(tokens) <= 12, "chain 需要 2~12 个明确动作")
+    names = [name for name, _ in tokens]
     selection = first["screen"] == "CARD_SELECTION" and PICK.fullmatch(names[0])
     if combat:
-        require(not hide, "隐藏意图时单步操作")
         plan = combat_plan(obs, stamp, tokens)
     else:
         require(not any(g for _, g in tokens), "仅战斗支持结算条件")
@@ -988,7 +1153,8 @@ def run(api, obs, stamp, command, hide=False):
             view = step.public_view(obs, hide)
             if combat:
                 args, guard = item
-                token = combat_token(view, args, guard)
+                forgo = (initial, plan[:i]) if names[i] == "end!" else None
+                token = combat_token(view, args, guard, forgo=forgo)
             elif selection:
                 token = select_token(view["frame"], first["raw"], plan[:i], item,
                                      planned_sequence(first["raw"], plan))
@@ -1033,7 +1199,11 @@ def run(api, obs, stamp, command, hide=False):
         after = step.public_view(obs, hide)
         if combat:
             reasons = []
-            if not changed_as_planned(view, after, args, tokens[i + 1][1], reasons=reasons):
+            # A deliberate early end must still see the original alternatives.
+            guard_slots = None if names[-1] in ("end", "end!") else remaining_slots(
+                len(view["frame"]["raw"]["hand"]) - 1, plan[submitted:])
+            if not changed_as_planned(view, after, args, tokens[i + 1][1], reasons=reasons,
+                                      protected=guard_slots):
                 suffix = " · " + "、".join(reasons[:3]) if reasons else ""
                 return obs, receipt + " 战斗结算变化" + suffix
             raw = view["frame"]["raw"]

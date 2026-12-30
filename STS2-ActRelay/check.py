@@ -1,0 +1,120 @@
+"""Check a completed handoff or native result. No bridge calls or process control."""
+import argparse
+import json
+import os
+import sys
+from collections import Counter
+from pathlib import Path
+from relay import check, owner, run_id, marker, stage
+
+
+def alive(pid):
+    check(pid > 0, "PID 无效")
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes as w
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+        kernel.OpenProcess.restype = w.HANDLE
+        kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+        kernel.WaitForSingleObject.restype = w.DWORD
+        kernel.CloseHandle.argtypes = [w.HANDLE]
+        handle = kernel.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
+        check(handle, "游戏 PID 已退出或不可查询")
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 258
+        finally:
+            kernel.CloseHandle(handle)
+    os.kill(pid, 0)
+    return True
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def stats(root, meta):
+    notes = root / ".play-notes.json"
+    data = read(notes) if notes.is_file() else {}
+    if data:
+        check(data.get("run") == [meta[k] for k in ("profile","character","seed")], "记录不是本局")
+    marks = Counter(m["kind"] for m in data.get("marks", []))
+    moves = Counter()
+    with (root/"manual-trajectory.jsonl").open("rb") as f:
+        for line in f:
+            row = json.loads(line)
+            moves[row["raw"]["context"]["act"]] += 1
+    return f"各幕操作 {dict(moves)} SL {marks['sl']} 技术 {marks['tech']}"
+
+
+def inspect(root, expected=None, result=None, ascension=10, seed=None, character=None):
+    with owner(root, existing=True):
+        data, meta = read(root/".relay.json"), read(root/"session.json")
+        check(data["run"] == run_id(root), "局次不符")
+        check((not seed or meta["seed"]==seed) and (not character or meta["character"]==character),
+              "指定种子或角色不符")
+        receipt = marker(root)
+        number, boss, leg = data["act"], data.get("boss",False), data.get("leg",0)
+        settings = data["settings"]
+        split = len(settings)==4 and settings[3] is True
+        check(number in (1,2,3) and (len(settings)==3 or split) and all(type(v) is bool for v in settings)
+              and leg in (0,1) and (not leg or data.get("adaptive"))
+              and (not boss or (split and number==3 and not leg)), "接力参数冲突")
+        label = stage(number,boss,leg)
+        check(not expected or expected==label, "交接阶段与预期不符")
+        if result is None:
+            check(data["phase"]=="handoff" and not data.get("kept")
+                  and data["receipt"]==receipt and receipt["status"] in ("completed","pending")
+                  and receipt["previous"]==(number if leg or boss else number-1), "交接未完成或回执有变化")
+            with (root/"console-sample.jsonl").open("rb") as f:
+                tail = None
+                for line in f:
+                    tail = line
+            check(tail, "缺交接输出")
+            end = json.loads(tail)
+            flag = f"RELAY_READY {label} after={receipt['count']}"
+            check(end["command"].startswith("handoff ") and end["command"][8:].strip()==data["plan"]
+                  and end["display"].strip()==flag, "末条交接输出不符")
+            check(alive(int((root/"pid.txt").read_text().strip())), "游戏 PID 已退出")
+            args = [f"--act {number}"]
+            for enabled, opt in zip([*settings[:3],split,data.get("adaptive"),leg,boss],
+                                    ("--hide-intents","--reward-text","--extra-act","--split-boss",
+                                     "--adaptive","--leg 1","--boss")):
+                if enabled:
+                    args.append(opt)
+            return flag + " PID存活 回执一致 下一段 " + " ".join(args)
+        check(data["phase"]=="playing" and receipt["previous"] in (
+            (3,4) if number==3 and settings[2] else (number,)), "结算阶段不符")
+        run = read(result)
+        check(run["seed"]==meta["seed"] and run["ascension"]==ascension and run["game_mode"]=="standard"
+              and not run["is_custom_game"] and not run["was_abandoned"] and type(run["win"]) is bool
+              and len(run["players"])==1, "战绩不符、非单人标准局或已放弃")
+        player = run["players"][0]
+        check(player["character"].removeprefix("CHARACTER.")==meta["character"].removeprefix("CHARACTER."),
+              "战绩角色不符")
+        end = run["map_point_history"][-1][-1]["player_stats"][0]
+        return (f"{run['build_id']} A{ascension} {meta['seed']} {meta['character']} "
+                f"{'胜' if run['win'] else '负'} HP{end['current_hp']}/{end['max_hp']} "
+                f"牌{len(player['deck'])} 遗物{len(player['relics'])} " + stats(root,meta))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--client", required=True, type=Path)
+    parser.add_argument("--expect")
+    parser.add_argument("--seed")
+    parser.add_argument("--character")
+    parser.add_argument("--ascension",type=int,default=10)
+    parser.add_argument("--result", type=Path, nargs="?", const=Path("result.run"))
+    args = parser.parse_args()
+    result = args.result
+    if result == Path("result.run"):
+        result = args.client/result
+    print(inspect(args.client,args.expect,result,args.ascension,args.seed,args.character))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError,OSError,KeyError,TypeError,IndexError) as exc:
+        sys.exit("未通过 · "+str(exc)[:140])

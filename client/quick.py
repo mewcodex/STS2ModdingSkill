@@ -13,7 +13,10 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
-简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
+简 轻量 #编号:牌名 仅在本段短屏代指相同牌面，不能用 # 下指令。brief 展开\n简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
+停 chain 2 end! 明确放弃已知余牌和费用。新动作、异常或可见致死时停。普通 end 仍严格。batch 为战斗别名
+计 chain dec=t0.*Presence 1 3 每步预期减一，归零前停。chain 1 3~1/哇啾 核对第二步前箭与完整旋律
+验 chain 1 3?h2.cost=0 核对首屏手牌槽2现在0费。?rng=4 许可另有一次4伤落在任一存活敌人，不能致死
 连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/stars/t0/s0（费用/盾/血/星星/敌0血/敌0盾）
 验 chain 4 7?out=1,t0.Weak=off · 上张离手后费用、状态消失。resources 看公开面板，预期全文放在下一动作之后，如 chain 4 7 {"clocks":[]}
 简写 p.*shell=4 按当前唯一状态ID末词绑定。新加状态用完整ID
@@ -23,6 +26,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 图 空奖励页 next 接预选地图时自动复核，建议写明类型 map:3:4:RestSite。换幕或换首领时停下。
 店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
 战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
+附 end >> piles 或 chain 1 3 >> power | relics。只在完成后附查，不能追加动作
 查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
 文 界面=可见标签，牌面=游戏格式化。目标预览另列，detail 可核对模板和原始字段。
 物 card p1 r0 查看药槽 1 与遗物 0 的游戏提示，药槽按原编号。
@@ -82,7 +86,7 @@ def ready_picker(previous, room, raw, status):
 
 
 def submit(api, obs, stamp, command, hide=False):
-    if command.startswith("chain "):
+    if command.startswith(("chain ", "batch ")):
         return chains.run(api, obs, stamp, command, hide)
     if not command.startswith("seq "):
         option = step.resolve(obs, stamp, command)
@@ -134,7 +138,9 @@ def changed_fields(previous, current):
 
 
 class Console:
-    def __init__(self, api, hide=False, reward_text=False):
+    def __init__(self, api, hide=False, reward_text=False, *, lean=False):
+        self.lean = lean and not hide
+        self.short_count = 0
         self.api = api
         self.hide = hide
         self.reward_text = reward_text
@@ -142,11 +148,33 @@ class Console:
         self.room = None
         self.previous = None
         self.last_frame = None
+        self.aliases = {}
+        self.lean_count = 0
+        self.pick_text = None
 
     def handle(self, command, explicit=None):
         if command == "help":
             print(HELP)
             return
+        if explicit is None and re.fullmatch(r"c[0-9]{1,6}", command):
+            command = "card " + command  # lookup, never a selection
+        follow = []
+        head, sep, tail = command.partition(" >> ")
+        # A literal separator in a card name wins. No suffix is ever sent as an action.
+        named = sep and head.startswith(("card:", "play:"))
+        if named:
+            pieces = command.split(":", 2 if head.startswith("card:") else 3)
+            field = "cards" if head.startswith("card:") else "hand"
+            pool = ((self.last_frame or {}).get("raw") or {}).get(field) or []
+            if explicit is not None or any(pieces[-1] in (c.get("name"), c.get("id")) for c in pool):
+                named = False
+        if sep and (named or head.isdecimal() or head == "end" or head.startswith(("chain ", "batch ", "seq "))):
+            follow = [q.strip() for q in tail.split("|")]
+            if not 1 <= len(follow) <= 8 or not all(re.fullmatch(
+                    r"(?:map|deck(?: all)?|relics|piles|resources|choices|event|power(?: [^>|]+)?"
+                    r"|card(?: (?:[hcdpra]|sr|sp)[0-9]{1,6})+)", q) for q in follow):
+                raise ValueError(">> 后仅允许 1~8 项只读查询")
+            command = head
         read = getattr(self.api, "get_for_read", None)
         if not self.hide and callable(read) and (
                 command == "power" or command.startswith(("look ", "card ", "detail ", "power "))):
@@ -159,7 +187,7 @@ class Console:
         self.previous = None
         status = None
         action = (command.isdecimal() or command == "end" or
-                  command.startswith(("seq ", "chain ", "card:", "play:")))
+                  command.startswith(("seq ", "chain ", "batch ", "card:", "play:")))
         if action:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None
@@ -172,7 +200,7 @@ class Console:
                 try:
                     obs, status = submit(self.api, obs, seen, command, self.hide)
                 except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
-                    if not command.startswith(("chain ", "seq ")) or explicit is not None:
+                    if not command.startswith(("chain ", "batch ", "seq ")) or explicit is not None:
                         raise
                     print(type(exc).__name__, str(exc)[:160])
                     # Never retry, even if the last action timed out after submission.
@@ -200,7 +228,10 @@ class Console:
                 raise ValueError("look 用 | 分隔 1~8 个查询")
             for query in queries:
                 try:
-                    brief.inspect(view, query)
+                    if query == "brief":
+                        brief.overview(view)
+                    else:
+                        brief.inspect(view, query)
                 except ValueError as exc:
                     # A bad slot in a read-only query must never sign an unseen frame.
                     if self.stamp != stamp or not view["control"]["ready"]:
@@ -229,13 +260,72 @@ class Console:
         same_turn = (dense and room == self.room and frame["screen"] == "COMBAT" and prior is not None
                      and ctx.get("round") is not None and ctx["round"] == (prior.get("context") or {}).get("round")
                      and not command.split()[-1].startswith("end"))
+        # A combat picker can interrupt a turn. Reuse the last combat state only
+        # after an exact session, room, turn and unit match. Always rebuild its menu.
+        picker = frame["screen"] == "CARD_SELECTION"
+        active_pick = picker and (raw.get("selection_context") or {}).get("in_combat") is True
+        stable = (self.lean and dense and self.room and self.last_frame and room[0]==self.room[0]
+                  and room[2:]==self.room[2:] and self.lean_count < 5)
+        prior_raw = (self.last_frame or {}).get("raw") or {}
+        if (stable and frame["screen"] == "COMBAT" and self.room[1] == "CARD_SELECTION"
+                and (prior_raw.get("selection_context") or {}).get("in_combat") is True
+                and prior and ctx.get("round") is not None
+                and ctx["round"] == (prior.get("context") or {}).get("round") and status == "completed"
+                and brief.can_shorten(prior, raw) and "?" not in boss):
+            same_turn, show_boss = True, False
+        small = (self.lean and same_turn and not show_boss and status == "completed"
+                 and brief.can_shorten(prior, raw))
+        # At the turn boundary keep HP, intent and new menus, refresh special
+        # resources, and compare each unit's full power list to the last frame.
+        refresh = (stable and not same_turn and not show_boss and status == "completed"
+                   and frame["screen"]=="COMBAT" and prior and ctx.get("round") is not None
+                   and type((prior.get("context") or {}).get("round")) is int
+                   and ctx["round"] == prior["context"]["round"]+1
+                   and brief.can_shorten(prior, raw))
+        if refresh:
+            small = same_turn = True
+        if small and self.short_count >= 4:
+            small = same_turn = False  # periodic full refresh even on a very long turn
+        self.short_count = self.short_count + 1 if small else 0
+        self.lean_count = self.lean_count + 1 if stable else 0
+        if not stable or not (active_pick or frame["screen"]=="COMBAT"):
+            self.aliases.clear()
+        repeat = (stable and picker and room == self.room and status == "completed"
+                  and raw.get("selection_context") and raw["selection_context"] == prior_raw.get("selection_context")
+                  and raw.get("cards") == prior_raw.get("cards") and view.get("card_text") == self.pick_text
+                  and raw.get("decision") == prior_raw.get("decision"))
+        self.pick_text = view.get("card_text") if picker else None
+        reuse_drinks = (stable and (active_pick or frame["screen"]=="COMBAT") and p.get("potions")
+                        and p["potions"] == (prior_raw.get("player") or {}).get("potions")
+                        and all(v.get("id") and type(v.get("index")) is int for v in p["potions"])
+                        and (active_pick or len({v["index"] for v in p["potions"]}) == len(p["potions"])))
+        if stable and active_pick and prior and ctx.get("round") is not None and ctx["round"] == (prior.get("context") or {}).get("round"):
+            self.previous = prior
         brief.overview(view, show_boss, same_turn, dense=dense, previous=prior if same_turn else None,
-                       reward_text=self.reward_text)
+                       reward_text=self.reward_text, lean=small, aliases=self.aliases if self.lean and dense else None,
+                       reuse_drinks=reuse_drinks, repeat=repeat, refresh=refresh)
         if ready and frame["screen"] == "COMBAT":
             self.previous = raw
         self.room = room
         self.stamp = stamp if obs["control"]["ready"] else None
         self.last_frame = frame if self.stamp else None
+        if follow and status == "completed" and ready:
+            if not self.hide and callable(read) and any(q.split()[0] in ("power", "card") for q in follow):
+                # Never attach a tooltip from a later frame to an earlier decision.
+                try:
+                    extra = read("look " + " | ".join(follow))
+                    if not chains.normal(extra) or step.key(extra) != self.stamp:
+                        raise ValueError("附查画面变化")
+                    view = step.public_view(extra)
+                except (OSError, RuntimeError, ValueError, KeyError, TypeError):
+                    self.stamp = self.previous = None
+                    print("动作已完成，附查未核实。先 brief，勿重发")
+                    return
+            for q in follow:
+                try:
+                    brief.inspect(view, q)
+                except (ValueError, IndexError, KeyError, TypeError):
+                    print("附查不可用", q, "动作已完成，勿重发")
 
 
 def main():
@@ -243,6 +333,7 @@ def main():
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
     cli.add_argument("--hide-intents", action="store_true")
     cli.add_argument("--loop", action="store_true")
+    cli.add_argument("--lean", action="store_true", help="省略未变状态，brief 展开")
     cli.add_argument("--reward-text", action="store_true", help="普通卡奖到达时同时显示牌文")
     cli.add_argument("--stamp")
     cli.add_argument("command", nargs="*")
@@ -256,10 +347,12 @@ def main():
     play.reward_text = args.reward_text and not args.hide_intents
     if args.loop:
         print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
-        print("药同前、敌0只省略同回合药名或单敌名。菜单重看。c0~2表示连续相同候选，附同沿用本行附魔名。")
-        print("两步已选定用 chain 1 3（同屏菜单号）或 chain gold card。抽牌放最后。中断按新菜单重选，勿重发。")
+        print("药同前、敌0表示沿用已知名称。菜单重看。c0~2表示连续相同候选，附同沿用本行附魔名。")
+        print("同屏用 chain 1 3 或 chain gold card。链尾 end! 明确放弃已知余牌和费用。抽牌放最后。?h2.cost=0 核对首屏手牌2，?rng=4 核对额外4伤。中断勿重发。")
         print("输出未齐可单独发 . 收尾，等上条结束符。· 仅表示控制台已读到点号。")
-    console = Console(play, args.hide_intents, args.reward_text)
+    if args.loop and args.lean and not args.hide_intents:
+        print("短屏沿用未变状态、药名和 #长牌名。菜单和目标看本屏，brief 展开。")
+    console = Console(play, args.hide_intents, args.reward_text, lean=args.lean)
     command = " ".join(args.command) or "brief"
     while True:
         try:

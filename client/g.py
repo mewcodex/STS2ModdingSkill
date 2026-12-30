@@ -61,19 +61,22 @@ def card_cost(card):
     return f"{energy} + {stars}★" if stars else str(energy)
 
 
-def fool_line(raw):
+def fool_line(raw, compact=False):
     state = raw.get("fool")
     if state is None:
         return ""
     names = {"Wah": "哇", "Cho": "啾", "Ki": "叽"}
     held = state.get("melodies")
     labels = "未知" if held is None else "·".join(names.get(m, m) for m in held) or "无"
+    if compact:
+        return (f"箭{state.get('available_arrows','?')}/{state.get('arrow_slots','?')} "
+                f"旋律{state.get('melody_count','?')}/3{labels}")
     return (f"箭 {state.get('available_arrows', '?')}/{state.get('arrow_slots', '?')}  "
             f"旋律 {state.get('melody_count', '?')}/3 {labels}")
 
 
-def resources(raw, brief=False):
-    if line := fool_line(raw):
+def resources(raw, brief=False, *, show_fool=True):
+    if show_fool and (line := fool_line(raw, compact=brief)):
         print(line)
     for panel in raw.get("combat_panels") or []:
         if panel.get("unavailable"):

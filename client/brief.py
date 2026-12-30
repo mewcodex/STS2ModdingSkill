@@ -45,7 +45,7 @@ def lineup(view):
     return step.boss_line(view) if ctx else ""
 
 
-def header(frame, short=False, drinks=None, dense=False, previous=None):
+def header(frame, short=False, drinks=None, dense=False, previous=None, lean=False, reuse_drinks=False):
     raw = frame.get("raw") or {}
     ctx, p = raw.get("context") or {}, raw.get("player") or {}
     if frame["screen"] == "SPHERE" and not ctx and not p:
@@ -54,9 +54,17 @@ def header(frame, short=False, drinks=None, dense=False, previous=None):
     potions = " ".join(f"{v.get('index','?')}{g.label(v).removesuffix('_POTION')}"
                        + (slots(drinks.get(v.get('index'), [])) if drinks is not None else "")
                        for v in p.get("potions") or [])
+    if reuse_drinks and not short:
+        potions = "同前" if drinks is None else "同前 " + " ".join(
+            f"{i}{slots(tokens)}" for i, tokens in drinks.items())
     if short:
         # Reuse only the names. Menu indices and targets are bound to this frame.
         old = (previous or {}).get("player") or {}
+        if lean and drinks is not None:
+            # The same exact potion list is required by can_shorten.
+            menu_ids = " ".join(f"{i}{slots(tokens)}" for i, tokens in drinks.items())
+            return (f"HP{p['hp']}R{ctx['round']}E{ctx['energy']}B{p['block']}D{raw.get('draw_pile_count','?')}"
+                    + (" 药"+menu_ids if menu_ids else ""))
         if (dense and drinks and p.get("potions") == old.get("potions")
                 and p.get("hp") == old.get("hp") and all(v.get("id") for v in p["potions"])):
             same = "同前 " + " ".join(f"{i}{slots(tokens)}" for i, tokens in drinks.items())
@@ -268,12 +276,49 @@ def card_items(cards, dense):
         yield item(card, dense)
 
 
-def combat(view, plays, dense=False, previous=None):
+def can_shorten(old, raw):
+    for r in (old, raw):
+        if (not chains.visible(r) or any(r.get(k) for k in
+                ("combat_panels", "commands", "commands_unavailable"))):
+            return False
+    def units(r):
+        return [(e.get("id"), e.get("name"), e.get("combat_index")) for e in r["enemies"]]
+    if units(old) != units(raw) or not all(e.get("id") for e in raw["enemies"]):
+        return False
+    p, q = old["player"], raw["player"]
+    return (all(p.get(k) == q.get(k) for k in ("id", "potions", "max_hp", "gold"))
+            and all(v.get("id") for v in q.get("potions") or []))
+
+
+def short_card(card, label, aliases):
+    """Local display references only. They never enter command resolution."""
+    name = g.card_label(card)
+    if (aliases is None or not card.get("id") or not label.startswith(name+"@")
+            or len(name.rstrip("+")) < (12 if name.isascii() else 6)):
+        return label
+    identity = compact({k:v for k,v in card.items() if k not in ("index","can_play")})
+    if identity in aliases:
+        return aliases[identity] + label[len(name):]
+    tag = f"#{len(aliases)+1}"
+    aliases[identity] = tag
+    return tag + ":" + label
+
+
+def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, refresh=False):
     raw = view["frame"]["raw"]
     previous = previous or {}
-    if powers := buffs(raw.get("player") or {}, previous.get("player"), dense):
+    player, old = raw.get("player") or {}, previous.get("player") or {}
+    if lean:
+        if player.get("powers") != old.get("powers"):
+            print("自身", buffs(player, dense=True) or "状态清空")
+    elif powers := buffs(player, old, dense):
         print(powers)
-    g.resources(raw, brief=True)
+    if lean and not refresh and raw.get("fool") == previous.get("fool"):
+        g.resources(raw, brief=True, show_fool=False)
+    else:
+        if lean and previous.get("fool") and not raw.get("fool"):
+            print("箭与旋律面板消失")
+        g.resources(raw, brief=True)
     if raw.get("commands_unavailable"):
         print("命令堆暂不可读")
     commands = raw.get("commands") or []
@@ -287,6 +332,12 @@ def combat(view, plays, dense=False, previous=None):
     if [e.get("id") for e in enemies] != [e.get("id") for e in before]:
         before = []
     for i, e in enumerate(enemies):
+        if lean:
+            line = f"敌{i} {e.get('hp','?')}+{e.get('block','?')} {intent(e)}"
+            if e.get("powers") != before[i].get("powers"):
+                line += " " + (buffs(e, dense=True) or "状态清空")
+            print(line)
+            continue
         title = f"{i}{g.label(e)}"
         if (dense and before and len(enemies) == 1 and e.get("id") and len(title) > 7
                 and g.label(e) == g.label(before[i]) and e.get("combat_index") == before[i].get("combat_index")
@@ -296,8 +347,9 @@ def combat(view, plays, dense=False, previous=None):
               buffs(e, before[i] if before else None, dense))
     def choices(i):
         return slots(plays[i], i) if dense else "[" + (",".join(plays[i]) or "-") + "]"
-    print(" ".join(f"{i}{label}{choices(i)}"
-                   for i, label in enumerate(card_items(raw.get("hand") or [], dense))))
+    hand = raw.get("hand") or []
+    print(" ".join(f"{i}{short_card(hand[i],label,aliases)}{choices(i)}"
+                   for i, label in enumerate(card_items(hand, dense))))
     for line in step.hand_effects(view, dense=dense):
         print(line)
 
@@ -327,7 +379,7 @@ def duplicate_choice_text(view):
     return lines
 
 
-def candidates(raw, picks, dense=False, descriptions=None, texts=None):
+def candidates(raw, picks, dense=False, descriptions=None, texts=None, repeat=False):
     ctx = raw.get("selection_context") or {}
     lo, hi = raw.get("min_select", "?"), raw.get("max_select", "?")
     count = f"要求{lo}~{hi}"
@@ -337,8 +389,12 @@ def candidates(raw, picks, dense=False, descriptions=None, texts=None):
     if source == "discard":
         source = "弃牌堆"
         purpose = "界面提示 " + str(purpose) if purpose != "combat_choice" else "战斗选牌"
+    if dense and purpose in ("combat_choice","战斗选牌") and lo == hi == 1 and not raw.get("selected_count"):
+        purpose = "战斗单选"
+        source = {"hand":"手","unknown":"来源不明"}.get(source,source)
+        count = ""
     print(purpose, source,
-          f"已选{raw.get('selected_count',0)} {count}",
+          f"已选{raw.get('selected_count',0)} {count}" if count else "",
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])
     # Keep individual indices for disabled, marked or differing candidates.
@@ -361,7 +417,12 @@ def candidates(raw, picks, dense=False, descriptions=None, texts=None):
             entries.append(f"c{i}{'*' if i in chosen else ''}{zone(c)}{name}" + ("!" if i in picks else ""))
             start = i
         last = key
-    print(" ".join(entries))
+    if repeat and not descriptions and len(cards) >= 8 and all(
+            c.get("id") and c.get("index")==i for i,c in enumerate(cards)):
+        print(f"c0至{len(cards)-1}顺序与牌面同前，可点 c{step.slot_ranges(sorted(picks)) or '-'}"
+              f" 已选 c{step.slot_ranges(sorted(chosen)) or '-'}")
+    else:
+        print(" ".join(entries))
     for i, text in sorted((descriptions or {}).items()):
         print(f"c{i}", text)
     for a in raw.get("alternatives") or []:
@@ -408,7 +469,8 @@ def event_body(raw):
     return "" if re.fullmatch(r"\S+\.description", text, re.I) else text
 
 
-def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False):
+def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False, lean=False,
+             aliases=None, reuse_drinks=False, repeat=False, refresh=False):
     frame = view["frame"]
     raw = frame.get("raw") or {}
     screen = frame["screen"]
@@ -421,7 +483,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             drinks = {i: [] for i in indices}
     purchases = shop_menus(frame) if dense and screen == "SHOP" and "cards" in raw else None
     plays, picks, others = menu(frame, drinks, purchases)
-    print(header(frame, short, drinks, dense, previous))
+    print(header(frame, short, drinks, dense, previous, lean, reuse_drinks))
     if screen == "REST_PICKER":
         for line in raw.get("prompt") or []:
             print(g.plain_text(line))
@@ -429,7 +491,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             if button["selected"] or button["disabled"]:
                 print("已选" if button["selected"] else "不可用", button["label"])
     if screen == "COMBAT":
-        combat(view, plays, dense, previous)
+        combat(view, plays, dense, previous, lean, aliases, refresh)
     else:
         if line := g.fool_line(raw):
             print(line)
@@ -458,7 +520,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                 print("当前预览无牌面，可取消预览后对照各包")
         elif screen == "CARD_SELECTION":
             candidates(raw, picks, dense, duplicate_choice_text(view) if reward_text else None,
-                       view.get("card_text"))
+                       view.get("card_text"), repeat)
         elif screen == "CARDS_VIEW" and raw.get("cards"):
             print("仅查看", " ".join(f"c{i}{item(c)}" for i, c in enumerate(raw["cards"])))
         elif screen == "SHOP" and "cards" in raw:

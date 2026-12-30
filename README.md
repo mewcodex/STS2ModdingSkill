@@ -11,6 +11,8 @@
 
 两种桥接均适配 Windows 版 **v0.115.0**。单人和联机的客户端、模组与启动方式各自独立，切勿混装。
 
+单人可选用 `quick.py --loop --lean` 精简显示。需要在同一局分段交接时，参照[单人接力](STS2-ActRelay/README.md)，全程只开一个控制台。
+
 ## 交给 Agent
 
 将完整工具包解压到可写目录，打开该目录，让 Agent 读取本页及 `sts2-play/SKILL.md`。可以直接说「用这里的游玩技能，开一局静默猎手，A10 少 SL，打完复盘」。
@@ -145,7 +147,7 @@ python -X utf8 -B quick.py --loop
 
 陌生角色可用 `python -X utf8 -B quick.py --loop --reward-text`，普通卡奖会同时显示候选牌文。常驻控制台的上一条输出未齐时，单独发一行 `.` 可以收取余下输出。它只回复 `·`，不读取游戏。等到上条命令的独立 § 行再决策。
 
-看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。复制完整 client（含 `chains.py`）。已决定的动作可用[条件连发](sts2-play/references/commands.md#条件连发)，如 `chain 4 7` 或 `chain gold card`。客户端每步重新观察、校验并单独记录。结束回合须显式输入 `end`。中途停止先核对现场，勿重发整链。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
+看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。复制完整 client（含 `chains.py`）。已决定的动作可用[条件连发](sts2-play/references/commands.md#条件连发)，如 `chain 4 7` 或 `chain gold card`。客户端每步重新观察、校验并单独记录。单发结束回合用 `end`。在战斗链末尾写 `end!` 可明确放弃已知余牌和费用。用 `end >> piles` 在完成后附查牌堆。用 `chain 1 3?h2.cost=0` 核对首屏手牌槽 2 变零费，`?rng=4` 核对额外 4 伤的净变化。常驻模式可加 `--lean` 缩短重复显示，见[短速查](sts2-play/references/turn.md)。中途停止先核对现场，勿重发整链。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
 
 单人桥接 0.2.9 支持读取 TheTide 的公开命令堆。战斗中 `step.py` 显示每份命令的效果，选牌时以当前弹窗里的说明和下标为准。命令堆顺序与候选顺序可能不同。
 

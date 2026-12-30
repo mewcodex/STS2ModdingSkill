@@ -49,7 +49,7 @@
 
 单人默认用[常驻精简界面](commands.md)。`quick.py` 和兼容入口 `step.py` 共用过滤、动作校验和记录。自写界面也要先取 `view = step.public_view(obs)`，保留 `step.boss_line(view)` 和 `step.hand_effects(view)` 的首领、限牌、倒计时和零费提示。旧副本先确认专用适配。
 
-使用完整 client，含 `chains.py`。先看 `quick.py help` 是否支持[条件连发](commands.md#条件连发)。每个动作仍单独绑定当前 session、revision 和菜单，用 `step.resolve` 校验。结束用明确的 `end`，不能用数字代替。只在结算可预判、已核对药水和致死风险时才写在战斗链末尾，其他情况等最后一帧 `ready` 后单发。遇到新信息、局面变化或回执不明就停，核对实际生效步骤，不能换戳重试。
+使用完整 client，含 `chains.py`。看启动提示，未列出时用 `quick.py help` 确认[条件连发](commands.md#条件连发)。每个动作仍单独绑定当前 session、revision 和菜单，用 `step.resolve` 校验。单发结束用 `end`，不能用数字代替。新版战斗链末尾的 `end!` 明确放弃已知余牌和费用，见[短速查](turn.md)。只在结算可预判、已核对药水和致死风险时才写在战斗链末尾，其他情况等最后一帧 `ready` 后单发。遇到新信息、局面变化或回执不明就停，核对实际生效步骤，不能换戳重试。
 
 0.2.11 起，单人战斗读取 `raw.combat_panels` 的资源量、上限和已解锁按钮。零值要保留。面板缺失或 `unavailable` 时先查适配，不推断资源为零。以 `panel_action` 的面板 ID、按钮 ID 和目标选择，`-1` 表示自己，非负数指当前敌人。无目标参数时只按一次。每次按完等队列或弹窗，再查按钮是否熄灭、刷新、资源与目标是否正确。原生回放可能无法记录模组操作，保留手选轨迹。未注册的自绘按钮需要适配器。单体敌方牌也可能经游戏判定允许选自己，别仅按牌面目标过滤。
 
@@ -126,3 +126,9 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 胜负后继续处理尾声对话。GAME_OVER 也可能表示玩家暂不可用，不能单独作凭证。读取匹配种子的 .run JSON，核对 build_id、ascension、game_mode、win、was_abandoned、killed_by_encounter 和末层 player_stats。复盘用 map_point_history 中对应房间的 rooms[].model_id 和 turns_taken 核实。
 
 保存匹配的战绩、手选轨迹、重打分界与简短复盘。完成后在 client 目录用 `New-Item stop-test -ItemType File` 通知启动脚本关闭，等会话退出并检查对应 PID。用户指定保留实例或只暂停时按其要求处理。
+
+## 轻量接力
+
+单独使用 `quick.py --loop --lean` 只改显示，不换操作者。短屏仍逐次刷新菜单和敌方意图。长牌名首次带 `#编号`，改费或牌面改变时重新标注。重复的大型选牌列表只在候选顺序和牌面一致时省略，逐屏核对可选与已选下标。需要全名时 `brief`。
+
+仅在已获准接力且另有 STS2-ActRelay 工具时，新局按随附 README 用 `--adaptive --split-boss`。每段只开一个控制台，等上一段退出后运行 `check.py --client RUN/client`，照核验结果接管，幕中续段用 `--leg 1`，换幕清零。旧局沿用原参数。交接不重启游戏、不读档。不要在同一局并开 quick。没有该工具时直接用普通入口。

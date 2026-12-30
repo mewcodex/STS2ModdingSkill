@@ -133,6 +133,9 @@ def boss_line(view):
     return line
 
 
+END_DAMAGE = {"CARD.WITHER":"凋萎", "CARD.INFECTION":"感染", "CARD.BURN":"灼伤"}
+
+
 def combat_checks(view, *, dense=False):
     """Display public counters and legal hand slots. Never decide or send a move."""
     frame = view["frame"]
@@ -143,7 +146,8 @@ def combat_checks(view, *, dense=False):
     if (raw.get("fool") or {}).get("available_arrows") == 0:
         shots = [i for i, card in enumerate(hand) if card.get("shoot")]
         if shots:
-            yield f"无可用箭 · hand{shots} 有射击标签，出牌前核对箭源，别把射击伤害计入斩杀"
+            yield (f"无可用箭 h{slot_ranges(shots)} 不计射击" if dense
+                   else f"无可用箭 · hand{shots} 有射击标签，出牌前核对箭源，别把射击伤害计入斩杀")
     for enemy in raw.get("enemies") or []:
         for power in enemy.get("powers") or []:
             pid = power.get("id")
@@ -171,11 +175,25 @@ def combat_checks(view, *, dense=False):
                 yield "懒惰 · 核对本轮已出张数和上限"
         elif pid == "POWER.TENDER_POWER":
             yield "柔嫩 · 出牌后重看力量、敏捷和后续多段"
-    withers = [str((c.get("stats") or {}).get("damage", "?"))
-               for c in hand if c.get("id") == "CARD.WITHER"]
-    if withers:
-        yield ("回合末凋萎面值 " + "、".join(withers) if dense
-               else "凋萎 · 手牌面值 " + "、".join(withers) + "，核对回合末效果")
+    for cid, name in END_DAMAGE.items():
+        amounts = [(c.get("stats") or {}).get("damage") for c in hand if c.get("id") == cid]
+        if amounts:
+            parts = "+".join(str(x) if type(x) is int else "?" for x in amounts)
+            if len(amounts) > 1 and all(type(x) is int for x in amounts):
+                parts += f"={sum(amounts)}"
+            yield f"回合末{name}面值 {parts}" + ("" if dense else "，另核对来伤与盾")
+    if any(c.get("affliction") == "AFFLICTION.TAINTED" for c in hand):
+        for i, enemy in enumerate(raw.get("enemies") or []):
+            power = next((p for p in enemy.get("powers") or [] if p.get("id") == "POWER.VITAL_SPARK_POWER"), None)
+            if not power:
+                continue
+            n = power.get("visible_amount")
+            if n is None:
+                n = power.get("amount")
+            hits = [a.get("hits") for a in enemy.get("intents") or [] if a.get("damage") is not None]
+            if type(n) is int and n > 0 and hits and all(type(h) is int and h > 0 for h in hits):
+                yield (f"污染→敌{i}力+{n}×{sum(hits)}段" if dense else
+                       f"每打污染牌核对敌{i}力量 +{n}×{sum(hits)}段，修正前约+{n*sum(hits)}")
     if (raw.get("context") or {}).get("energy") == 0:
         slots = set()
         buttons = set()
