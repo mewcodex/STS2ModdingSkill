@@ -671,6 +671,10 @@ def navigation(frame, token, count=1):
         if screen == "REWARD":
             require(not r.get("rewards") and not r.get("blocked_potion"), "仍有奖励，不能连发放弃")
             return one(frame, "ui_proceed_rewards")
+        if (screen == "SHOP" and r.get("decision") == "navigation"
+                and not r.get("rewards") and not r.get("blocked_potion")
+                and [o["command"]["action"] for o in frame["options"]] == ["ui_proceed", "ui_open_shop"]):
+            return one(frame, "ui_proceed")
         require(screen in ("CHEST", "REST", "SHOP", "EVENT") and len(frame["options"]) == 1, "需要重新选择")
         if screen == "EVENT" and frame["options"][0]["command"]["action"] == "choose_option":
             # After a card reward this may be the event's own Proceed button.

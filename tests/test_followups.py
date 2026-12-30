@@ -292,6 +292,13 @@ class TestFollowups(unittest.TestCase):
         api=Recorded(a,b,nav(),nav())
         self.assertEqual(run(api,cmd),"completed")
         self.assertEqual([c["action"] for c in api.calls],["leave_room","ui_proceed","select_map_node"])
+        for other in ([], [option("throw_at_merchant",potion_index=0)], [option("unexpected")]):
+            room = screen("SHOP","navigation",[option("ui_proceed"), *other, option("ui_open_shop")])
+            api = Recorded(a,room,nav(),nav())
+            run(api,cmd)
+            self.assertEqual(len(api.calls),1 if other else 3)
+            if not other:
+                self.assertEqual(api.calls[1]["action"],"ui_proceed")
         for wrong in ("chain 1 map:4:1", "chain 0 map:4:1", "chain leave map:4:1", "chain leave card"):
             api=Recorded(a,b,nav())
             with self.assertRaises(ValueError):

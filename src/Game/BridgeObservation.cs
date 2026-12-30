@@ -668,6 +668,16 @@ internal static partial class GameStateService
                 frame.Add("throw_at_merchant", "use_potion", new { potion_index = i }, option: i);
             }
         }
+        // Closing the inventory returns to the room. Keep Proceed and potion
+        // indices stable, then offer the still-visible merchant interaction.
+        if (screen is NMerchantRoom closedShop && ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom)
+            && !CombatManager.Instance.IsInProgress && frame.options.Any(o => o.Native.action == "proceed")
+            && CanOpenShopInventory(screen) && closedShop.MerchantButton is { IsEnabled: true, IsLocalPlayerDead: false } merchant
+            && merchant.IsVisibleInTree() && !merchant.IsQueuedForDeletion())
+        {
+            frame.Identities.Add(merchant);
+            frame.Add("ui_open_shop", "open_shop_inventory");
+        }
         if (frame.options.Count > 0) frame.reason = "decision_available";
         else if (frame.reason == "waiting_for_game") frame.reason = "waiting_or_unsupported_screen";
         return frame;
