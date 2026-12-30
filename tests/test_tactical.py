@@ -6,7 +6,8 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from test_quick import step, state
 import tactical
@@ -14,6 +15,10 @@ import tactical
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"STS2-ActRelay"))
 import relay
 import check as gate
+
+
+class ObservationConflict(RuntimeError):
+    pass
 
 
 class Tactical(unittest.TestCase):
@@ -48,6 +53,54 @@ class Tactical(unittest.TestCase):
 
     def request(self):
         return tactical.prepare(self.root,self.now,step.key(self.now),"少打一次攻击留盾",False,self.pid,False)
+
+    def restore(self, root, req, publish=tactical.publish):
+        publish(root, req)
+        _, digest = tactical.verify(root, self.pid, self.launch)
+        tactical.archive(root, self.pid, self.launch, digest)
+        self.write("pid.txt", self.pid + 1)
+        self.write(tactical.OWNER, dict(self.owner, pid=self.pid + 1, launch="b"*32))
+
+    def test_rejected_startup_reads_repeat_without_resubmission(self):
+        rejected = ObservationConflict("/observation?card_text=reward HTTP 409: request_rejected")
+        api = SimpleNamespace(reward_text=True, pid=self.pid, ObservationConflict=ObservationConflict,
+                              get=Mock(side_effect=[self.now, self.now, rejected, rejected, self.first]))
+        console = SimpleNamespace(stamp=step.key(self.now), hide=False)
+
+        def reload(module):
+            module.pid = self.pid + 1
+            module.reward_text = False
+
+        with patch.object(tactical, "HERE", self.root), patch.object(tactical, "publish", side_effect=self.restore) as submit, \
+                patch.object(tactical.importlib, "reload", reload), patch.object(tactical.time, "sleep"), \
+                patch("builtins.print"):
+            self.assertIs(tactical.restart(console, api, "留盾"), self.first)
+        submit.assert_called_once()
+        self.assertTrue(api.reward_text)
+        self.assertEqual(api.get.call_count, 5)
+        self.assertIsNone(console.stamp)
+        self.assertFalse((self.root/tactical.REQUEST).exists())
+        marks = tactical.recap.notes(self.root)["marks"]
+        self.assertEqual([(m["kind"], m["after"]) for m in marks], [("sl", 1)])
+
+    def test_reconnect_deadline_and_invalid_opening(self):
+        req = self.request()
+        self.restore(self.root, req)
+        api = SimpleNamespace(reward_text=True, pid=self.pid + 1, ObservationConflict=ObservationConflict)
+        now = [0.]
+        with patch.object(tactical.importlib, "reload"), \
+                patch.object(tactical.time, "monotonic", lambda: now[0]), \
+                patch.object(tactical.time, "sleep", lambda s: now.__setitem__(0, now[0]+s)):
+            api.get = Mock(side_effect=ObservationConflict("HTTP 409"))
+            with self.assertRaisesRegex(ValueError, "限时.*409"):
+                tactical.reconnect(self.root, req, api, timeout=.6)
+            self.assertEqual(api.get.call_count, 3)
+            self.assertEqual(now[0], .6)
+            for response, error in ((RuntimeError("HTTP 403"), RuntimeError), (self.now, ValueError)):
+                api.get = Mock(side_effect=[response, self.first])
+                with self.assertRaises(error):
+                    tactical.reconnect(self.root, req, api)
+                api.get.assert_called_once_with(ready=True)
 
     def test_explicit_and_stable(self):
         for reason,stamp,pid in [("",step.key(self.now),self.pid),("x","old",self.pid),

@@ -21,6 +21,8 @@
 
 将完整工具包解压到可写目录，打开该目录，让 Agent 读取本页及 `sts2-play/SKILL.md`。可以直接说「用这里的游玩技能，开一局静默猎手，A10 少 SL，打完复盘」。
 
+技能列表里找不到时也能直接读文件。单人开局把[短速查](sts2-play/references/turn.md)放在手边，按当前问题查小节。例如在 `sts2-play` 目录运行 `python -X utf8 -B scripts/section.py general 残杀千足虫`，或用 `python -X utf8 -B scripts/section.py modded 流派间的配合` 查跨流派构筑。
+
 在 Codex 中长期使用时，将 `sts2-play` 文件夹复制到个人技能目录。保留完整工具包，用 `STS2_PLAY_HOME` 指向包根目录，或直接在包根目录调用 `$sts2-play`。每局用一份干净副本。
 
 ## 加入好友房
@@ -152,6 +154,8 @@ python -X utf8 -B quick.py --loop
 陌生角色可用 `python -X utf8 -B quick.py --loop --reward-text`，普通卡奖会同时显示候选牌文。常驻控制台的上一条输出未齐时，单独发一行 `.` 可以收取余下输出。它只回复 `·`，不读取游戏。等到上条命令的独立 § 行再决策。
 
 复制完整 client（含 `chains.py` 和 `flow.py`），等 § 后一次输入一行。普通和 `--lean` 共用[短速查](sts2-play/references/turn.md)和[条件连发](sts2-play/references/commands.md#条件连发)。
+
+单人岔路会列出各入口到 boss 的路线示例，短屏只展开到第一处火堆，`map` 可查完整路径。选牌后重看新菜单。需要核对原手牌时用 `f 1 play:2:-:防御`，首屏手牌槽 2 与牌名、目标不符就整串不发。原房间重打遇到启动期暂时拒绝读取画面时会继续等，无需重发。
 
 - `f 1 3 e` 按首屏菜单打两张后有条件结束。`f 1 k2 3` 跨手牌选择，`f c2 picked@0` 从战斗牌组或弃牌框单选入手后打敌 0。需要特定结算就写 `f 1 3?b=8`。未写的资源变化可能通过。逐项预测用 `chain`。每步重新观察、核验并单独记录，中断后核对已提交数，勿重发整链。
 - `f 1 g card` 胜利后领金币开卡奖，`f c2 next` 选卡奖或火堆升级后尝试继续。单发结束用 `end`。链尾 `end!` 明确放弃已知余牌及费用。`end >> piles` 完成后附查牌堆。

@@ -23,6 +23,10 @@ if (type(port) is not int or not 1024 <= port <= 65535
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
+class ObservationConflict(RuntimeError):
+    """A rejected observation GET. Only same-room startup may poll again."""
+
+
 def request(path, payload=None):
     headers = {"Authorization": "Bearer " + config["token"]}
     data = None if payload is None else json.dumps(payload).encode()
@@ -32,7 +36,16 @@ def request(path, payload=None):
         with opener.open(urllib.request.Request(url + path, data, headers), timeout=15) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        raise RuntimeError(f"{path} HTTP {error.code}: {error.read().decode()}") from None
+        body = error.read().decode("utf8", errors="replace")
+        message = f"{path} HTTP {error.code}: {body}"
+        if payload is None and path.partition("?")[0] == "/observation" and error.code == 409:
+            try:
+                detail = json.loads(body)
+            except json.JSONDecodeError:
+                detail = None
+            if isinstance(detail, dict) and detail.get("error") == "request_rejected":
+                raise ObservationConflict(message) from None
+        raise RuntimeError(message) from None
 
 
 def _remember_ready(obs):

@@ -470,6 +470,78 @@ def event_body(raw):
     return "" if re.fullmatch(r"\S+\.description", text, re.I) else text
 
 
+MAP_SIGNS = {"Ancient": "先古", "Monster": "怪", "Unknown": "?", "Elite": "精", "Treasure": "宝",
+             "Shop": "店", "RestSite": "火", "Boss": "boss"}
+
+
+def route_examples(frame, *, detail=False):
+    """One connected public path per menu entry. Never rank entries or predict encounters."""
+    options = [(i, o["command"].get("args")) for i, o in enumerate(frame["options"])
+               if o["command"]["action"] == "select_map_node"]
+    if not options or (not detail and len(options) == 1):
+        return ""
+    raw = frame["raw"]
+    layout = raw.get("map") or {}
+
+    def coord(v):
+        if isinstance(v, dict) and type(v.get("row")) is int and type(v.get("col")) is int:
+            return v["row"], v["col"]
+
+    nodes = {}
+    for row in layout.get("rows") or []:
+        if not isinstance(row, list):
+            return ""
+        for v in row:
+            key = coord(v)
+            if key is None or key in nodes:
+                return ""
+            nodes[key] = v
+
+    def score(path):
+        kinds = [nodes[p]["type"] for p in path]
+        fire = next((p[0] for p in path if nodes[p]["type"] == "RestSite"), float("inf"))
+        return kinds.count("Elite"), -kinds.count("RestSite"), fire
+
+    # Solve backwards to the first boss. A missing or non-forward edge invalidates
+    # the parent too: dropping one branch could overstate the minimum elite count.
+    paths = {}
+    for point in sorted(nodes, reverse=True):
+        node = nodes[point]
+        if node.get("type") == "Boss":
+            paths[point] = (point,)
+        elif node.get("type") in MAP_SIGNS and isinstance(node.get("children"), list):
+            children = [coord(c) for c in node["children"]]
+            if children and all(c in paths and c[0] > point[0] for c in children):
+                paths[point] = (point,) + min((paths[c] for c in children), key=score)
+
+    current = coord(layout.get("current_coord"))
+    floor = (raw.get("context") or {}).get("floor")
+    choices = {coord(v): v.get("type") for v in raw.get("choices") or [] if coord(v)}
+    examples = []
+    for i, args in options:
+        path = paths.get(coord(args))
+        if not path or choices.get(path[0]) != nodes[path[0]]["type"]:
+            return ""
+        elites, neg_fires, _ = score(path)
+        steps = []
+        for offset, (row, col) in enumerate(path):
+            kind = nodes[row, col]["type"]
+            symbol = MAP_SIGNS[kind]
+            if detail:
+                steps.append(f"{row},{col}{symbol}")
+            elif kind == "RestSite":
+                standard = current and current[0] + 1 == floor and row == floor + offset
+                steps.append(f"火F{row+1}" if standard else f"火行{row}")
+                break
+            else:
+                steps.append(symbol)
+        examples.append(f"{i}={elites}精{-neg_fires}火 " + ("→" if detail else "").join(steps))
+    title = "到boss示例（精英最少时火堆最多）"
+    if detail:
+        return title + "\n" + "\n".join(examples)
+    return title + " 估进场血药 " + " | ".join(examples)
+
+
 def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False, lean=False,
              aliases=None, reuse_drinks=False, repeat=False, refresh=False):
     frame = view["frame"]
@@ -544,6 +616,8 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                       if any(o["command"]["action"] == "discard_potion" for o in frame["options"])
                       else "药槽已满，当前不能弃药。")
         elif screen == "MAP":
+            if routes := route_examples(frame):
+                print(routes)
             marks = [(p["row"], p["col"]) for row in (raw.get("map") or {}).get("rows", [])
                      for p in row if p.get("marked")]
             if marks:
@@ -814,6 +888,8 @@ def inspect(view, query):
             print(k, grouped(sorted(r.get(k) or [], key=lambda c: c.get("id",""))))
     elif op == "map":
         print(lineup(view) or "首领未知")
+        if frame["screen"] == "MAP" and (routes := route_examples(frame, detail=True)):
+            print(routes)
         if not (r.get("map") or {}).get("rows"):
             print("当前没有地图连线")
         for row in (r.get("map") or {}).get("rows") or []:

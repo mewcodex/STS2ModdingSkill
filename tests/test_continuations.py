@@ -35,6 +35,32 @@ def play(api, lean, *commands):
 
 
 class Continuations(unittest.TestCase):
+    def test_partial_combat_reminds_without_taking_an_action(self):
+        for lean in (False, True):
+            a, b, last = fight()
+            raw(b)["enemies"][0]["instance_id"] = "replacement"
+            api = Script(a, b, last)
+            _, out = play(api, lean, "f 1 3")
+            self.assertIn("仍可出牌", out)
+            self.assertEqual(len(api.calls), 1)
+            menus(b, option("end_turn"))
+            _, out = play(Script(a, b, last), lean, "f 1 3")
+            self.assertNotIn("仍可出牌", out)
+            _, out = play(Script(*fight()), lean, "f 1 3")
+            self.assertNotIn("仍可出牌", out)
+
+    def test_named_slots_validate_whole_first_screen_before_playing(self):
+        for lean in (False, True):
+            for name in ("防御", "CARD.DEFEND_SILENT"):
+                api = Script(*fight())
+                _, out = play(api, lean, "f 1 play:2:-:" + name)
+                self.assertEqual(len(api.calls), 2, out)
+                self.assertEqual(api.calls[-1]["args"], dict(card_index=1))
+            for token in ("play:2:-:蜃景", "play:2:0:防御", "play:3:-:防御"):
+                api = Script(*fight())
+                _, out = play(api, lean, "f 1 " + token)
+                self.assertEqual(api.calls, [], out)
+
     def test_picked_and_fresh_menu(self):
         for lean in (False, True):
             for source in ("deck", "discard"):

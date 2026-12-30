@@ -1,5 +1,6 @@
 """Offline timing checks for the real Python read and submission paths."""
 
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 
 def frame(rev=1, ready=False):
@@ -50,6 +52,27 @@ class PollingTest(unittest.TestCase):
         self.api.update(request=send)
         self.assertEqual(self.api["apply"](obs, dict(id="choice-0", command={"action": action})), status)
         self.assertEqual(self.requests, ["/arm", "/action"])
+
+    def test_only_rejected_observation_get_is_a_startup_conflict(self):
+        self.api["config"]["token"] = "test"
+        rejected = b'{"error":"request_rejected","message":"request_rejected","executed":null}'
+        for path, payload, code, body, transient in (
+            ("/observation?card_text=reward", None, 409, rejected, True),
+            ("/observation", None, 409, rejected, True),
+            ("/observation", {}, 409, rejected, False),
+            ("/observation", None, 403, rejected, False),
+            ("/observation", None, 409, b'{"error":"wrong_session"}', False),
+            ("/observation", None, 409, b'not json', False),
+            ("/arm", {}, 409, rejected, False),
+            ("/action", {}, 409, rejected, False),
+        ):
+            error = HTTPError(self.api["url"] + path, code, "", {}, BytesIO(body))
+            with self.subTest(path=path, code=code, transient=transient), \
+                    patch.object(self.api["opener"], "open", side_effect=error) as opened, \
+                    self.assertRaises(RuntimeError) as raised:
+                self.api["request"](path, payload)
+            self.assertEqual(isinstance(raised.exception, self.api["ObservationConflict"]), transient)
+            opened.assert_called_once()
 
     def test_only_explicit_zero_interval_and_completed_can_skip_delay(self):
         for action, interval, sleep in [

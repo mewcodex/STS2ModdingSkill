@@ -16,6 +16,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
+验 f 1 play:2:-:防御 连发前先核对首屏手牌槽2和牌名。选牌后请用新屏，别沿用旧号
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
 简 轻量 #编号:牌名 仅在本段短屏代指相同牌面，不能用 # 下指令。brief 展开\n简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
@@ -353,6 +354,11 @@ class Console:
                 elif status != "completed":
                     print(status, "核对当前画面，勿重发")
                 view = step.public_view(obs, self.hide)
+                partial = re.match(r"已提交([1-9]\d*)/(\d+) (?:停在 |战斗结算变化)", status or "")
+                if (partial and int(partial[1]) < int(partial[2]) and chains.normal(view)
+                        and view["frame"]["screen"] == "COMBAT"
+                        and any(o["command"]["action"] == "play_card" for o in view["frame"]["options"])):
+                    print("仍可出牌，按新菜单重算剩费和来伤再决定是否 end")
                 stamp = step.key(obs)
         elif explicit is not None:
             raise ValueError("带 stamp 时只接受明确操作")

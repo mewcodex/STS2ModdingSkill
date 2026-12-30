@@ -173,6 +173,7 @@ def verify_opening(root, req, obs):
 def reconnect(root, req, api, timeout=65):
     deadline = time.monotonic()+timeout
     reward = api.reward_text
+    conflict = None
     while time.monotonic()<deadline:
         if (root/"stop-test").exists():
             raise ValueError("本局已请求关闭")
@@ -186,18 +187,24 @@ def reconnect(root, req, api, timeout=65):
                 importlib.reload(api)
                 api.reward_text = reward
                 require(int(api.pid)==new["pid"], "新的连接 PID 不符")
-                obs = api.get(ready=True)
-                if obs["control"].get("ready") or obs["frame"]["screen"]=="GAME_OVER":
-                    verify_opening(root,req,obs)
-                    return obs
+                # The port may answer before the restored scene can be observed.
+                # Retry only this read under the original deadline. Never republish.
+                try:
+                    obs = api.get(ready=True)
+                except api.ObservationConflict as exc:
+                    conflict = str(exc)[:100]
+                else:
+                    if obs["control"].get("ready") or obs["frame"]["screen"]=="GAME_OVER":
+                        verify_opening(root,req,obs)
+                        return obs
         except (FileNotFoundError, ConnectionError, json.JSONDecodeError):
             pass
         except OSError as exc:
             # urllib wraps startup connection refusal. Retry reads only.
             if not isinstance(getattr(exc, "reason", None), ConnectionError):
                 raise
-        time.sleep(.25)
-    raise ValueError("未在限时内核实续局")
+        time.sleep(max(0, min(.25, deadline-time.monotonic())))
+    raise ValueError("未在限时内核实续局" + (f"，曾遇到 {conflict}" if conflict else ""))
 
 
 def restart(console, api, reason, *, relay=False):

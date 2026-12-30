@@ -99,6 +99,14 @@ def first_alias(obs, stamp, names):
     """Resolve visible card names and Proceed aliases once, before sending anything."""
     frame = obs["frame"]
     r = frame["raw"]
+    if frame["screen"] == "COMBAT":
+        # A named step binds to a hand slot, target and full name on the SAME
+        # opening screen as numeric menu IDs. Validate the entire plan up front.
+        for j, token in enumerate(names):
+            if token.startswith("play:"):
+                option = step.resolve(obs, stamp, token)
+                names[j] = str(frame["options"].index(option))
+        return
     if (m := ch.PICK.fullmatch(names[0])) and r.get("decision") == "card_reward":
         idx = int(m[1])
         require(frame["screen"] == "CARD_SELECTION" and idx < len(r["cards"])
