@@ -198,6 +198,8 @@ def menu(frame, drinks=None, purchases=None):
             desc = "关闭卡牌预览"
         elif action == "panel_action":
             desc = f"{args['panel']}/{args['button']}{target(args)}"
+        elif action == "choose_effect":
+            desc = args["text"]
         elif action == "rest_picker":
             desc = ("选择 " if args["choose"] else "") + args["label"]
         elif action == "ui_proceed_rewards" and raw.get("rewards"):

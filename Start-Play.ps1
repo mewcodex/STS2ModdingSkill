@@ -1,7 +1,12 @@
 #requires -Version 7.4
 param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly,[switch]$LiteAtlases,
-      [ValidateRange(1024,65535)][int]$BridgePort=18276,[switch]$LowMemory)
+      [ValidateRange(1024,65535)][int]$BridgePort=18276,[switch]$LowMemory,
+      [string]$EffectChoicePanel='')
 $ErrorActionPreference='Stop'
+function Test-EffectPanelName([string]$Name) {
+    if($Name -and $Name -cnotmatch '\A[A-Za-z][A-Za-z0-9_]{0,78}EffectChoice\z'){throw 'Expected a single root control name ending in EffectChoice.'}
+}
+Test-EffectPanelName $EffectChoicePanel
 if ($LiteAtlases -and !$Headless) { throw '-LiteAtlases requires -Headless.' }
 if(!$GameDir){
     $steam=(Get-ItemProperty -LiteralPath 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
@@ -44,6 +49,10 @@ if(!$ContinueIsolated -and !$Character){throw 'Supply -Character with a characte
 if($ContinueIsolated -and ($ModDir.Count -or $Character)){throw 'Resume uses the original character and mods.'}
 if($ContinueIsolated){
  $info=Get-Content -LiteralPath $meta -Raw|ConvertFrom-Json
+ $savedPanel=[string]$info.effect_choice_panel
+ Test-EffectPanelName $savedPanel
+ if ($PSBoundParameters.ContainsKey('EffectChoicePanel') -and $EffectChoicePanel -cne $savedPanel) {throw 'Resume uses the original effect panel.'}
+ $EffectChoicePanel=$savedPanel
  $savedPort=if ($null -eq $info.bridge_port) {18276} else {$info.bridge_port}
  if ($PSBoundParameters.ContainsKey('BridgePort') -and $BridgePort -ne $savedPort) {throw 'Resume uses the original bridge port.'}
  $BridgePort=$savedPort
@@ -83,7 +92,11 @@ if(!$ContinueIsolated){
 }
 $dir=New-Item -ItemType Directory "$runtime\mods\Sts2ModelPlayer" -Force
 Copy-Item -LiteralPath "$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.json","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.dll" -Destination $dir
-if(!$ContinueIsolated){@{profile=$profile;seed=$seed;character=$Character;bridge_port=$BridgePort}|ConvertTo-Json|Set-Content -LiteralPath $meta}
+if(!$ContinueIsolated){
+ $metadata=@{profile=$profile;seed=$seed;character=$Character;bridge_port=$BridgePort}
+ if ($EffectChoicePanel) {$metadata.effect_choice_panel=$EffectChoicePanel}
+ $metadata|ConvertTo-Json|Set-Content -LiteralPath $meta
+}
 if(Test-Path -LiteralPath "$client\stop-test"){throw 'Rename the client/stop-test marker before resuming.'}
 if ($ContinueIsolated -and !(Test-Path -LiteralPath $continueSave)) {
     throw 'There is no active save in this isolated test folder'
@@ -98,6 +111,7 @@ if ($Headless) { $argsForGame += @('--headless','--time-scale','4') }
 if ($LiteAtlases) { $argsForGame += '--agent-lite-atlases' }
 $stop = Join-Path $client 'stop-test'
 $gameEnv = @{ STS2_PLAY_CHARACTER=$Character; STS2_MODEL_PLAYER_PORT="$BridgePort"; STS2_MODEL_PLAYER_MIN_INTERVAL_MS='0' }
+$gameEnv.STS2_PLAY_EFFECT_PANEL=$EffectChoicePanel
 if ($LowMemory) {
     $gameEnv.DOTNET_gcServer='0'
     $gameEnv.DOTNET_GCConserveMemory='7'

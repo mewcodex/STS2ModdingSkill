@@ -293,6 +293,20 @@ class ConsoleTest(unittest.TestCase):
             step.resolve(o, step.key(o), "1")
         self.assertEqual(step.resolve(o, step.key(o), "card:71:CARD.71"), o["frame"]["options"][1])
 
+    def test_effect_menu_requires_explicit_current_option(self):
+        o = state()
+        frame = o["frame"]
+        frame.update(screen="EFFECT_CHOICE", raw={"decision": "effect_choice"},
+                     options=[option("choose_effect", index=i, text=label)
+                              for i, label in enumerate(("给予2层虚弱", "给予2层易伤", "跳过"))])
+        self.assertEqual(brief.menu(frame)[2], "0=给予2层虚弱 1=给予2层易伤 2=跳过")
+        self.assertEqual(step.resolve(o, step.key(o), "1"), frame["options"][1])
+        old = step.key(o)
+        frame["options"].reverse()
+        o["control"]["revision"] += 1
+        with self.assertRaises(ValueError):
+            step.resolve(o, old, "1")
+
     def test_mark_before_first_action(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

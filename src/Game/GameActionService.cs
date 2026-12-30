@@ -61,10 +61,10 @@ internal static class GameActionService
             await WaitForNextFrameAsync();
             return new ActionResponsePayload{action=actionName,status="completed",stable=true};
         }
-        if (actionName == "rest_picker")
+        if (actionName is "rest_picker" or "choose_effect")
         {
             if (request.Activate?.Invoke() != true)
-                throw new ApiException(409, "invalid_action", "Rest picker has changed.");
+                throw new ApiException(409, "invalid_action", "Choice panel has changed.");
             await WaitForNextFrameAsync();
             return new ActionResponsePayload { action = actionName, status = "pending", stable = false };
         }
@@ -774,7 +774,8 @@ internal static class GameActionService
         }
 
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
-        return NTargetManager.Instance?.IsInSelection == true
+        return GameStateService.EffectChoices().Length > 0
+            || NTargetManager.Instance?.IsInSelection == true
             || currentScreen != null && GameStateService.ResolveScreen(currentScreen) == "CARD_SELECTION";
     }
 

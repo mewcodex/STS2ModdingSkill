@@ -405,6 +405,22 @@ internal static partial class GameStateService
                     frame.Add("select_cards", "select_deck_card", new { indices = i.ToString() }, option: i);
             }
         }
+        else if (combat != null && EffectChoices() is { Length: > 0 } effects)
+        {
+            frame.screen = "EFFECT_CHOICE";
+            raw["decision"] = "effect_choice";
+            foreach (var (button, label) in effects)
+            {
+                frame.Identities.Add(button);
+                frame.Add("choose_effect", "choose_effect", new { index = frame.options.Count, text = label },
+                    activate: () =>
+                    {
+                        if (!effects.SequenceEqual(EffectChoices())) return false;
+                        button.EmitSignal(Godot.BaseButton.SignalName.Pressed);
+                        return true;
+                    });
+            }
+        }
         else if (CanEndTurn(screen, combat))
         {
             if (RunManager.Instance.ActionExecutor.CurrentlyRunningAction != null)
