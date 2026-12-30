@@ -11,7 +11,9 @@
 
 两种桥接均适配 Windows 版 **v0.115.0**。单人和联机的客户端、模组与启动方式各自独立，切勿混装。
 
-单人可选用 `quick.py --loop --lean` 精简显示。需要在同一局分段交接时，参照[单人接力](STS2-ActRelay/README.md)，全程只开一个控制台。
+**单人桥接 0.2.35** 已补齐水晶球初次占卜和领奖返回时的幕号、楼层及本幕 boss。更新时一起替换 `mods/Sts2ModelPlayer/`、`client/` 和 `STS2-ActRelay/`，保留已有对局的独立副本。
+
+单人可选用 `quick.py --loop --lean` 精简显示。长局可以让主对话直接[分段交接](STS2-ActRelay/README.md#选择入口)，也可以在允许嵌套派发时使用 [Director 两级调度](STS2-ActRelay/README.md#director-两级调度)。主对话持有启动器，Director 串行换人并核验原生战绩，Player 手选本段。全程只有一名操作者。
 
 允许少 SL 的独立单人局可给启动器加 `-AllowTacticalReload`。由游玩者明确输入 `sl 原因和改法`，原启动器只重启自己持有的进程。命令会核验当前房间的原生存档、起手与记录并自动记一次战术 SL。[使用限制与故障处理](sts2-play/references/runtime.md#单人原房间重打)。严格无 SL 局不加此开关。
 
@@ -149,7 +151,7 @@ python -X utf8 -B quick.py --loop
 
 陌生角色可用 `python -X utf8 -B quick.py --loop --reward-text`，普通卡奖会同时显示候选牌文。常驻控制台的上一条输出未齐时，单独发一行 `.` 可以收取余下输出。它只回复 `·`，不读取游戏。等到上条命令的独立 § 行再决策。
 
-看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。复制完整 client（含 `chains.py`）。已决定的动作可用[条件连发](sts2-play/references/commands.md#条件连发)，如 `chain 4 7` 或 `chain gold card`。客户端每步重新观察、校验并单独记录。单发结束回合用 `end`。在战斗链末尾写 `end!` 可明确放弃已知余牌和费用。用 `end >> piles` 在完成后附查牌堆。用 `chain 1 3?h2.cost=0` 核对首屏手牌槽 2 变零费，`?rng=4` 核对额外 4 伤的净变化。常驻模式可加 `--lean` 缩短重复显示，见[短速查](sts2-play/references/turn.md)。中途停止先核对现场，勿重发整链。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
+看[单人速查](sts2-play/references/commands.md)。等 § 再输入一个命令。用 `brief` 刷新，`card h0` 查手牌，`choices` 查完整选项。复制完整 client（含 `chains.py` 和 `flow.py`）。普通和轻量都支持 `f 1 3 e` 连打原牌后有条件结束、`f 1 k2 3` 跨手牌选择和 `f 1 g card` 胜利后领奖。需要特定结算才继续时写 `f 1 3?b=8`，未写的资源变化可通过。已决定的动作可用[条件连发](sts2-play/references/commands.md#条件连发)，如 `chain 4 7` 或 `chain gold card`。客户端每步重新观察、校验并单独记录。单发结束回合用 `end`。在战斗链末尾写 `end!` 可明确放弃已知余牌和费用。用 `end >> piles` 在完成后附查牌堆。用 `chain 1 3?h2.cost=0` 核对首屏手牌槽 2 变零费，`?rng=4` 核对额外 4 伤的净变化。常驻模式可加 `--lean` 缩短重复显示，见[短速查](sts2-play/references/turn.md)。中途停止先核对现场，勿重发整链。支持 `note` 保存短计划、`resume` 续看现场和 `quit` 退出控制台。旧版逐步入口 `python -X utf8 step.py` 仍保留。战绩核对后可离线运行 `python -X utf8 recap.py`。
 
 单人桥接 0.2.9 支持读取 TheTide 的公开命令堆。战斗中 `step.py` 显示每份命令的效果，选牌时以当前弹窗里的说明和下标为准。命令堆顺序与候选顺序可能不同。
 

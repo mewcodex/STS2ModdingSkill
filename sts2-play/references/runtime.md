@@ -49,7 +49,7 @@
 
 单人默认用[常驻精简界面](commands.md)。`quick.py` 和兼容入口 `step.py` 共用过滤、动作校验和记录。自写界面也要先取 `view = step.public_view(obs)`，保留 `step.boss_line(view)` 和 `step.hand_effects(view)` 的首领、限牌、倒计时和零费提示。旧副本先确认专用适配。
 
-使用完整 client，含 `chains.py`。看启动提示，未列出时用 `quick.py help` 确认[条件连发](commands.md#条件连发)。每个动作仍单独绑定当前 session、revision 和菜单，用 `step.resolve` 校验。单发结束用 `end`，不能用数字代替。新版战斗链末尾的 `end!` 明确放弃已知余牌和费用，见[短速查](turn.md)。只在结算可预判、已核对药水和致死风险时才写在战斗链末尾，其他情况等最后一帧 `ready` 后单发。遇到新信息、局面变化或回执不明就停，核对实际生效步骤，不能换戳重试。
+使用完整 client，含 `chains.py` 和 `flow.py`。看启动提示，未列出时用 `quick.py help` 确认[条件连发](commands.md#条件连发)。每个动作仍单独绑定当前 session、revision 和菜单，用 `step.resolve` 校验。单发结束用 `end`，不能用数字代替。新版战斗链末尾的 `end!` 明确放弃已知余牌和费用，见[短速查](turn.md)。只在结算可预判、已核对药水和致死风险时才写在战斗链末尾，其他情况等最后一帧 `ready` 后单发。遇到新信息、局面变化或回执不明就停，核对实际生效步骤，不能换戳重试。
 
 0.2.11 起，单人战斗读取 `raw.combat_panels` 的资源量、上限和已解锁按钮。零值要保留。面板缺失或 `unavailable` 时先查适配，不推断资源为零。以 `panel_action` 的面板 ID、按钮 ID 和目标选择，`-1` 表示自己，非负数指当前敌人。无目标参数时只按一次。每次按完等队列或弹窗，再查按钮是否熄灭、刷新、资源与目标是否正确。原生回放可能无法记录模组操作，保留手选轨迹。未注册的自绘按钮需要适配器。单体敌方牌也可能经游戏判定允许选自己，别仅按牌面目标过滤。
 
@@ -96,7 +96,7 @@ python -X utf8 step.py $stamp 'card:2:防御'
 
 客户端过滤已识别的隐藏意图。遇到未识别的遮蔽机制，观察和操作命令每次都加 `--hide-intents`，直到确认恢复可见。不要用招式 ID、历史列表、日志或派生数值反推隐藏动作。
 
-每次提交前重新检查 session、revision、当前公开局面和合法列表。连发只用新版 `quick.py` 的 `chain` 或基础打防 `seq`，逐步核对预期。menu[0] 可能是确认，menu[1] 才是 card[0]。检查实际 indices、费用、升级、附魔、目标、药水槽和选中数量。重复卡名不能代替具体实例。敌人死亡或抽牌后序号会变。不要把多个未验证的动作拼成命令。
+每次提交前重新检查 session、revision、当前公开局面和合法列表。连发用新版 `quick.py` 的 `f`、严格的 `chain` 或基础打防 `seq`，逐步核对预期。menu[0] 可能是确认，menu[1] 才是 card[0]。检查实际 indices、费用、升级、附魔、目标、药水槽和选中数量。重复卡名不能代替具体实例。敌人死亡或抽牌后序号会变。不要把多个未验证的动作拼成命令。
 
 - 新版 step.py 按手牌下标列出 `affliction`，并提示昏眩和魂缚。自写精简界面可逐行打印 `step.hand_effects(view)`，其中 view 是过滤后的观察。标记范围包括当前不可打的牌，是否可打仍查 options。不要把 affliction_amount 当成剩余出牌次数，也别把能力的 amount 当成所有内部计数。桥接缺少公开计数时，按已发生的命中或出牌逐次记，无法确定就保留不确定性。
 - 卡面变量按名称匹配 stats，别把数值列表按出现顺序填回描述。比如先写获得拉伸再写抽牌，返回字段可能先列抽牌数。区分基础值、当前预览和实际变化。商店另分 card_cost（费用）与 cost（售价）。
@@ -129,9 +129,18 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 
 ## 轻量接力
 
-单独使用 `quick.py --loop --lean` 只改显示，不换操作者。短屏仍逐次刷新菜单和敌方意图。长牌名首次带 `#编号`，改费或牌面改变时重新标注。重复的大型选牌列表只在候选顺序和牌面一致时省略，逐屏核对可选与已选下标。需要全名时 `brief`。
+单独使用 `quick.py --loop --lean` 只改显示。需要换人时，从新局第一步起使用完整的 `STS2-ActRelay/` 和 `client/`，不要同时打开 quick。短屏仍逐次刷新菜单和敌方意图。长牌名首次带 `#编号`，改费或牌面改变时重新标注。重复的大型选牌列表只在候选顺序和牌面一致时省略，逐屏核对可选与已选下标。需要全名时用 `brief`。
 
-仅获准接力时用 STS2-ActRelay。第一段 `relay.py --client RUN/client --act 1 --adaptive --split-boss`。上一段退出并报告 `RELAY_READY 2.1 after=403` 时，下一位直接用 `relay.py --client RUN/client --next 2.1 --after 403`，按实际标志替换阶段和步数。启动时持锁核对并继承参数，主代理长等待，常规交接不另跑检查、不转发轨迹。异常才查 `check.py`。恢复同一段用启动行打印的 `--act` 参数组加 `--recover`。只开一个控制台。旧版沿用原接管流程。结算退出后可用 `check.py --client RUN/client --finish --stop`，核对原生战绩并归档，通知本局启动器结束，再确认进程退出。
+仅授权单层派发时，主对话串行派 Player。首段 `relay.py --client RUN/client --act 1 --adaptive --split-boss`。上一段退出并报告 `RELAY_READY 2.1 after=403` 时，下一位用 `relay.py --client RUN/client --next 2.1 --after 403`，按实际标志替换阶段和步数。正常接手会持锁核对并继承参数。只在中断后恢复原段时使用启动行打印的 `--act` 参数组加 `--recover`。单层局结算后用 `check.py --client RUN/client --finish --stop`，核对原生战绩并归档，再确认进程退出。
+
+### Director 两级调度
+
+用户授权嵌套且环境支持时，由一名 Director 负责单局交接与收尾。新环境可先用工具包的 `STS2-ActRelay/PROBE.md` 验证派发、空历史和唤醒行为。已验证环境直接使用。主对话持有独立启动器，游戏就绪后派 Director，长等待至终局或阻塞。所有派发使用 `fork_turns="none"`。对话环境负责派发，Python 负责核验。
+
+- 给 Director 传 `STS2-ActRelay/DIRECTOR.md` 与 client 路径、角色、种子、难度、首段参数、留任和读档规则、收尾权限。用户指定的模型及推理强度逐级传递。仅在要求测试时先派一位只回复 `PROBE_OK` 的测试 Player。正式 Player 每段换新名字，串行手选，不再派发。
+- 轻量首段 `--act 1 --director lean`，最多七段。普通按幕 `--act 1 --director normal`。隐藏意图、奖励牌文、额外幕等只在首段传。收到 `RELAY_READY` 后用实际 `--next 阶段 --after 步数`，不转发整段轨迹。
+- 出现阻塞时先确认旧控制台退出，再运行 `check.py --client RUN/client --director-status`。只有 `RELAY_PAUSED` 才用 `--resume 阶段` 续接，优先交还原 Player。核对末步和画面，不重发动作、不重新开局。
+- 收到 `RELAY_END` 后，Director 用 `check.py --client RUN/client --finish --end-stage 阶段 --after 步数` 核对终局回执和原生战绩。获准关闭时加 `--stop`。主对话确认游戏退出并复盘。
 
 ## 单人原房间重打
 

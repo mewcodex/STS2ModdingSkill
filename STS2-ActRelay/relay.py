@@ -49,7 +49,11 @@ def save(path, obj):
 
 
 def act(obs):
-    return ((obs["frame"].get("raw") or {}).get("context") or {}).get("act")
+    frame = obs["frame"]
+    number = ((frame.get("raw") or {}).get("context") or {}).get("act")
+    check(type(number) is int and number > 0,
+          f"{frame.get('screen', '?')} 缺少有效幕号，未提交。请核对桥接版本和当前界面")
+    return number
 
 
 def ready(obs):
@@ -116,8 +120,9 @@ def mid_map(frame, number, split):
 
 
 class Relay:
-    def __init__(self, root, api, number, hide=False, descriptions=False, split=False, boss=False, *, adaptive=False, leg=0):
-        import lean
+    def __init__(self, root, api, number, hide=False, descriptions=False, split=False, boss=False, *, adaptive=False, leg=0, director=None):
+        self.director = director
+        self.terminal = False
         self.root, self.api, self.number = root, api, number
         check(not boss or (split and number==3), "双首领接管需 --split-boss --act 3 --boss")
         self.split, self.boss = split,boss
@@ -130,16 +135,29 @@ class Relay:
         self.path = root / ".relay.json"
         self.run = run_id(root)
         self.hide, self.descriptions = hide, descriptions
-        self.console = lean.Console(self, hide, descriptions)
+        self.console = self.new_console()
         self.closed = True
         self.session = None
 
+    def new_console(self):
+        if self.director == "normal":
+            import quick
+            return quick.Console(self, self.hide, self.descriptions)
+        import lean
+        return lean.Console(self, self.hide, self.descriptions)
+
+    def observe(self, obs):
+        if self.director:
+            self.terminal = (obs["frame"].get("screen") == "GAME_OVER"
+                             and obs["control"]["session"] == self.session)
+        return obs
+
     def get(self, ready=True):
-        return self.api.get(ready=ready)
+        return self.observe(self.api.get(ready=ready))
 
     def get_for_read(self, command):
         read = getattr(self.api, "get_for_read", None)
-        return read(command) if read else self.get()
+        return self.observe(read(command)) if read else self.get()
 
     def due(self, frame):
         import lean
@@ -167,7 +185,8 @@ class Relay:
         # Also enforced for every nested chain step, before the native one-step arm.
         check(not self.closed and self.session == obs["control"]["session"] and ready(obs),
               "交接未完成、会话已变或画面未就绪")
-        check(act(obs) == self.number or (self.number == 3 and act(obs) == 4 and self.extra),
+        current = act(obs)
+        check(current == self.number or (self.number == 3 and current == 4 and self.extra),
               "已换幕，停止操作。核对地图后 handoff")
         import step
         if self.adaptive and obs["frame"]["screen"] == "MAP" and (
@@ -210,6 +229,7 @@ class Relay:
         settings = [self.hide, self.descriptions, extra] + ([True] if self.split else [])
         data = json.loads(self.path.read_bytes()) if self.path.exists() else {}
         if data:
+            check(data.get("director") == self.director, "Director 模式不符，核对接管参数")
             check(data.get("run") == self.run and data.get("act") == self.number, "局次或接力幕次不符")
             check(data.get("boss",False) == self.boss, "接管阶段不符，请核对 --boss")
             check(data.get("adaptive",False)==self.adaptive and data.get("leg",0)==self.leg,
@@ -235,8 +255,11 @@ class Relay:
             check(data["stamp"] == step.key(initial) and data["receipt"] == marker(self.root),
                   "交接后的现场或记录已变，拒绝接管")
         else:
-            check(act(initial) == self.number or (recover and self.number < 3 and act(initial) == self.number+1)
-                  or (recover and extra and self.number == 3 and act(initial) == 4), "现场幕次不符")
+            current = act(initial)
+            check(current == self.number or (recover and self.number < 3 and current == self.number+1)
+                  or (recover and extra and self.number == 3 and current == 4), "现场幕次不符")
+        if self.director:
+            print(f"Director {self.director} · {stage(self.number,self.boss,self.leg)} · 退出后仅回报末行标志")
         self.console.handle("brief")
         check(self.console.stamp == step.key(initial), "首次观察期间画面改变，请重新核对")
         if data.get("phase") == "handoff":
@@ -244,7 +267,7 @@ class Relay:
             print("交接核对通过，上一位的计划仅供参考。", data["plan"])
             r = data["receipt"]
             print("上段末次请求", r["count"], r["action"], r["status"], "已在交接地图，切勿重发")
-        if self.number > 1 or self.leg or recover:
+        if (self.number > 1 or self.leg or recover) and initial["frame"]["raw"].get("player"):
             import brief
             # The startup screen has already passed the session, stamp and map checks.
             view = step.public_view(initial, self.hide)
@@ -262,7 +285,8 @@ class Relay:
         print("已记录", "战术SL", marks.count("sl"), "技术恢复", marks.count("tech"))
         save(self.path, dict(run=self.run, act=self.number, settings=settings, boss=self.boss, phase="playing",
                              adaptive=self.adaptive, leg=self.leg, defer=self.defer, log_start=self.log_start,
-                             kept=self.kept, plan=data.get("plan", "")))
+                             kept=self.kept, plan=data.get("plan", ""),
+                             **({"director": self.director} if self.director else {})))
         self.closed = False
 
     def notes(self):
@@ -318,13 +342,13 @@ class Relay:
     def handle(self, cmd):
         check(not self.closed, "控制台已交接")
         if cmd == "sl" or cmd.startswith("sl "):
-            import lean, step, tactical
+            import step, tactical
             check(self.session == self.get()["control"]["session"], "原会话已变，先复核")
             fresh = tactical.restart(self.console,self.api,cmd[2:].strip(),relay=True)
             # Preserve ownership, leg, plan, notes and the original usage offset.
             self.session = fresh["control"]["session"]
             self.offered = None
-            self.console = lean.Console(self, self.hide, self.descriptions)
+            self.console = self.new_console()
             self.console.handle("brief")
             if self.console.stamp != step.key(fresh):
                 raise SystemExit("恢复后画面改变，停止并重新核对")
@@ -339,10 +363,15 @@ class Relay:
         due = self.due(f)
         self.offered = (self.console.stamp, due) if f.get("screen") == "MAP" else None
         if due:
+            if self.director:
+                import lean
+                hint = lean.handoff_hint(self.log, self.log_start, director=True)
+                if hint:
+                    print(hint)
             print(f"幕中交接 {self.number}.1，选路前 handoff 简短计划，允许留任时 keep。")
         if self.split and not (self.boss or self.kept) and boss_gate(f):
             import lean
-            hint = lean.handoff_hint(self.log,self.log_start)
+            hint = lean.handoff_hint(self.log, self.log_start, director=bool(self.director))
             if hint:
                 print(hint)
             print("已到双首领前，暂不选路。按任务 handoff 双首领计划，允许留任时可用 keep。")
@@ -356,6 +385,8 @@ def main():
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--act", type=int, choices=(1,2,3))
     mode.add_argument("--next", metavar="STAGE", help="validate the reported handoff and inherit its flags under one lock")
+    mode.add_argument("--resume", metavar="STAGE", help="Director only, resume the same interrupted stage")
+    p.add_argument("--director", choices=("normal", "lean"), help="first Director stage only")
     p.add_argument("--after", type=int, help="required receipt count for --next")
     p.add_argument("--hide-intents", action="store_true")
     p.add_argument("--reward-text", action="store_true")
@@ -371,33 +402,46 @@ def main():
         check((root / name).is_file(), "缺少 "+name)
     sys.path.insert(0, str(root))
     check((a.next is None)==(a.after is None), "--next 与 --after 必须成对使用")
-    with owner(root, existing=a.next is not None):
+    with owner(root, existing=a.next is not None or a.resume is not None):
+        if a.director or a.resume is not None:
+            from director import bind
+            bind(a, root)
         if a.next is not None:
             check(a.next and a.after > 0 and not any((a.recover,a.hide_intents,a.reward_text,
                   a.extra_act,a.split_boss,a.boss,a.adaptive,a.leg)), "--next 自动沿用设置，不附加模式或恢复参数")
             from check import inspect
             inspect(root, a.next, locked=True, after=a.after)
             state = json.loads((root/".relay.json").read_bytes())
+            a.director = state.get("director")
+            if a.director is not None:
+                from director import available, state_for
+                state_for(root, a.next)
+                available(root)
             a.act, a.leg, a.boss = state["act"],state.get("leg",0),state.get("boss",False)
             a.adaptive = state.get("adaptive",False)
             a.hide_intents, a.reward_text, a.extra_act = state["settings"][:3]
             a.split_boss = len(state["settings"]) == 4
-            print(f"已核对 {a.next} after={a.after}。恢复参数 --act {a.act}" +
-                  "".join(f" {flag}" for enabled,flag in (
-                    (a.leg,"--leg 1"),(a.boss,"--boss"),(a.adaptive,"--adaptive"),
-                    (a.split_boss,"--split-boss"),(a.hide_intents,"--hide-intents"),
-                    (a.reward_text,"--reward-text"),(a.extra_act,"--extra-act")) if enabled))
+            if a.director:
+                print(f"已核对 {a.next} after={a.after}。中断恢复用 --resume {a.next}")
+            else:
+                print(f"已核对 {a.next} after={a.after}。恢复参数 --act {a.act}" +
+                      "".join(f" {flag}" for enabled,flag in (
+                          (a.leg,"--leg 1"),(a.boss,"--boss"),(a.adaptive,"--adaptive"),
+                          (a.split_boss,"--split-boss"),(a.hide_intents,"--hide-intents"),
+                          (a.reward_text,"--reward-text"),(a.extra_act,"--extra-act")) if enabled))
         import quick
         check(not a.adaptive or "h2.cost" in quick.HELP, "动态接力需要新版完整 client")
         check("end!" in quick.HELP and hasattr(quick.chains, "NOTES"), "请使用支持 end! 和 --lean 的完整新版 client")
         import play
         play.reward_text = a.reward_text and not a.hide_intents
         relay = Relay(root, play, a.act, a.hide_intents, play.reward_text, a.split_boss, a.boss,
-                      adaptive=a.adaptive, leg=a.leg)
+                      adaptive=a.adaptive, leg=a.leg, director=a.director)
         cmd = "start"
         while True:
             before = time.time()
             output = io.StringIO()
+            end = {}
+            relay.terminal = False
             with contextlib.redirect_stdout(output):
                 if cmd == "start":
                     relay.start(a.recover, a.extra_act)
@@ -409,11 +453,19 @@ def main():
                     except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
                         relay.console.stamp = None
                         print(type(exc).__name__, str(exc)[:140], "先 brief 核对，勿自动重发")
+                if relay.terminal and not relay.closed:
+                    from director import end_flag, state_for
+                    state = state_for(root, stage(a.act, a.boss, a.leg))
+                    receipt = marker(root)
+                    flag = end_flag(state, receipt)
+                    end = dict(director_end=flag, receipt=receipt)
+                    print(flag)
+                    relay.closed = True
                 if cmd != "." and not relay.closed:
                     print("§")
             display = output.getvalue()
             with (root / "console-sample.jsonl").open("a", encoding="utf8") as log:
-                print(json.dumps(dict(submit=before, done=time.time(), command=cmd, display=display),
+                print(json.dumps(dict(submit=before, done=time.time(), command=cmd, display=display, **end),
                                  ensure_ascii=False), file=log)
             print(display, end="", flush=True)
             if relay.closed:
@@ -431,5 +483,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError) as exc:
         sys.exit("未接管 · "+str(exc)[:180])

@@ -10,7 +10,7 @@ store("send",String.raw`async (cmd="")=>{
  let out=""
  for(let k=0;k<3;k++){
   const send=cmd && k===0
-  const ms=cmd.startsWith("sl ")?10000:/\bend\b|chain |batch |seq /.test(cmd)?2200:850
+  const ms=cmd.startsWith("sl ")?10000:/\bend\b|chain |batch |seq |^(?:f|flow) /.test(cmd)?2200:850
   const r=await tools.write_stdin({session_id:id,chars:send?cmd+"\n":"",yield_time_ms:send?ms:5000,max_output_tokens:6500})
   out+=r.output
   if(r.exit_code!=null){store("term",null);out+="\nexit "+r.exit_code;break}
@@ -20,4 +20,4 @@ store("send",String.raw`async (cmd="")=>{
 }`)
 ```
 
-之后一次 `await eval(load("send"))("chain 1 3")`。函数只发一行，输出未齐时在同一次工具调用中空读。没有 § 时用 `await eval(load("send"))()` 继续空读。已退出则检查退出原因。若工具提前返回、报错或输出截断，不再发送原动作。拿到结束行后如画面缺失，先 `brief`。新终端重新绑定，勿跨局共用。其他工具按同样原则只收尾、不重发。
+之后一次 `await eval(load("send"))("f 1 3")`。函数只发一行，输出未齐时在同一次工具调用中空读。没有 § 时用 `await eval(load("send"))()` 继续空读。已退出则检查退出原因。若工具提前返回、报错或输出截断，不再发送原动作。拿到结束行后如画面缺失，先 `brief`。新终端重新绑定，勿跨局共用。其他工具按同样原则只收尾、不重发。

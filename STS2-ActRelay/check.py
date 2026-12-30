@@ -102,9 +102,15 @@ def inspect(root, expected=None, result=None, ascension=10, seed=None, character
                 f"牌{len(player['deck'])} 遗物{len(player['relics'])} " + stats(root,meta))
 
 
-def finish(root, *, ascension=10, seed=None, character=None, stop=False):
+def finish(root, *, ascension=10, seed=None, character=None, stop=False, end_stage=None, after=None):
     """Read one isolated history, preserve it exactly, optionally signal the owning launcher."""
     with owner(root,existing=True):
+        check((end_stage is None) == (after is None), "--end-stage 和 --after 必须成对使用")
+        if read(root/".relay.json").get("director") is not None:
+            check(end_stage is not None, "Director 结算需要 RELAY_END 对应的 --end-stage 和 --after")
+        if end_stage is not None:
+            from director import verify_end
+            verify_end(root, end_stage, after)
         meta = read(root/"session.json")
         profile = meta["profile"]
         check(re.fullmatch("Agent115-[0-9a-f]{32}",profile), "不是独立测试档")
@@ -137,22 +143,54 @@ def finish(root, *, ascension=10, seed=None, character=None, stop=False):
         return report
 
 
+def director_status(root, seed=None, character=None):
+    """Exceptional recovery only. Do not start a console or read the game endpoint."""
+    from director import available, label, last_row, state_for, verify_end
+    with owner(root, existing=True):
+        state = state_for(root)
+        here = label(state)
+        meta = read(root/"session.json")
+        check((not seed or meta["seed"] == seed) and (not character or meta["character"] == character),
+              "指定种子或角色不符")
+        if state["phase"] == "handoff":
+            available(root)
+            inspect(root, here, locked=True)
+            return f"RELAY_READY {here} after={state['receipt']['count']}"
+        check(state["phase"] == "playing", "未知阶段")
+        row = last_row(root)
+        if row.get("director_end"):
+            verify_end(root, here, row["receipt"]["count"])
+            return row["director_end"]
+        available(root)
+        check(alive(int((root/"pid.txt").read_text().strip())), "游戏 PID 已退出")
+        return f"RELAY_PAUSED {here}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", required=True, type=Path)
     parser.add_argument("--expect")
+    parser.add_argument("--end-stage", help="Director terminal stage, use with --finish --after")
+    parser.add_argument("--after", type=int, help="Director terminal receipt count")
     parser.add_argument("--seed")
     parser.add_argument("--character")
     parser.add_argument("--ascension",type=int,default=10)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--director-status", action="store_true", help="check interrupted Director stage without taking control")
     mode.add_argument("--result", type=Path, nargs="?", const=Path("result.run"))
     mode.add_argument("--finish",action="store_true",help="save and summarize the unique isolated native result")
     parser.add_argument("--stop",action="store_true",help="only with --finish, signal this launcher after archiving")
     args = parser.parse_args()
     check(not args.stop or args.finish, "--stop 只能配合 --finish")
+    check(args.finish or (args.end_stage is None and args.after is None), "结算回执仅与 --finish 合用")
+    if args.director_status:
+        check(args.expect is None, "查询 Director 状态不指定 --expect")
+        print(director_status(args.client, args.seed, args.character))
+        return
     if args.finish:
         check(args.expect is None, "收尾不使用交接阶段")
-        print(finish(args.client,ascension=args.ascension,seed=args.seed,character=args.character,stop=args.stop))
+        print(finish(args.client,ascension=args.ascension,seed=args.seed,character=args.character,stop=args.stop,
+                     end_stage=args.end_stage,after=args.after))
         return
     result = args.result
     if result == Path("result.run"):

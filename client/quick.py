@@ -7,6 +7,9 @@ import chains
 import recap
 import step
 
+FLOW_PREFIXES = ("f ", "flow ")
+CHAIN_PREFIXES = ("chain ", "batch ", "seq ") + FLOW_PREFIXES
+
 HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles / event 事件正文
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
@@ -14,6 +17,8 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
 简 轻量 #编号:牌名 仅在本段短屏代指相同牌面，不能用 # 下指令。brief 展开\n简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
+续 f 1 3 e 首屏菜单，容许末尾抽牌和计数变化。f 1 k2 3 弹窗选原手牌槽2。f 1 g card 仅胜利后领金币开卡奖
+验 f 1 3?e=1,b=5 e 核对当前值。e! 放弃已知余牌，抽牌或选牌后不可用。严格预测用 chain
 停 chain 2 end! 明确放弃已知余牌和费用。新动作、异常或可见致死时停。普通 end 仍严格。batch 为战斗别名
 计 chain dec=t0.*Presence 1 3 每步预期减一，归零前停。chain 1 3~1/哇啾 核对第二步前箭与完整旋律
 验 chain 1 3?h2.cost=0 核对首屏手牌槽2现在0费。?rng=4 许可另有一次4伤落在任一存活敌人，不能致死
@@ -86,6 +91,12 @@ def ready_picker(previous, room, raw, status):
 
 
 def submit(api, obs, stamp, command, hide=False):
+    if command.startswith(FLOW_PREFIXES):
+        try:
+            import flow
+        except ModuleNotFoundError as exc:
+            raise ValueError("f 需要完整新版 client，检查 flow.py") from exc
+        return flow.run(api, obs, stamp, command, hide)
     if command.startswith(("chain ", "batch ")):
         return chains.run(api, obs, stamp, command, hide)
     if not command.startswith("seq "):
@@ -168,7 +179,7 @@ class Console:
             pool = ((self.last_frame or {}).get("raw") or {}).get(field) or []
             if explicit is not None or any(pieces[-1] in (c.get("name"), c.get("id")) for c in pool):
                 named = False
-        if sep and (named or head.isdecimal() or head == "end" or head.startswith(("chain ", "batch ", "seq "))):
+        if sep and (named or head.isdecimal() or head == "end" or head.startswith(CHAIN_PREFIXES)):
             follow = [q.strip() for q in tail.split("|")]
             if not 1 <= len(follow) <= 8 or not all(re.fullmatch(
                     r"(?:map|deck(?: all)?|relics|piles|resources|choices|event|power(?: [^>|]+)?"
@@ -187,7 +198,7 @@ class Console:
         self.previous = None
         status = None
         action = (command.isdecimal() or command == "end" or
-                  command.startswith(("seq ", "chain ", "batch ", "card:", "play:")))
+                  command.startswith(CHAIN_PREFIXES + ("card:", "play:")))
         if action:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None
@@ -200,7 +211,7 @@ class Console:
                 try:
                     obs, status = submit(self.api, obs, seen, command, self.hide)
                 except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
-                    if not command.startswith(("chain ", "batch ", "seq ")) or explicit is not None:
+                    if not command.startswith(CHAIN_PREFIXES) or explicit is not None:
                         raise
                     print(type(exc).__name__, str(exc)[:160])
                     # Never retry, even if the last action timed out after submission.
@@ -259,7 +270,7 @@ class Console:
                      or (frame["screen"] == "COMBAT" and room != self.room))
         same_turn = (dense and room == self.room and frame["screen"] == "COMBAT" and prior is not None
                      and ctx.get("round") is not None and ctx["round"] == (prior.get("context") or {}).get("round")
-                     and not command.split()[-1].startswith("end"))
+                     and command.split()[-1].partition("?")[0] not in ("end", "end!", "e", "e!"))
         # A combat picker can interrupt a turn. Reuse the last combat state only
         # after an exact session, room, turn and unit match. Always rebuild its menu.
         picker = frame["screen"] == "CARD_SELECTION"
@@ -348,7 +359,7 @@ def main():
     if args.loop:
         print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
         print("药同前、敌0表示沿用已知名称。菜单重看。c0~2表示连续相同候选，附同沿用本行附魔名。")
-        print("同屏用 chain 1 3 或 chain gold card。链尾 end! 明确放弃已知余牌和费用。抽牌放最后。?h2.cost=0 核对首屏手牌2，?rng=4 核对额外4伤。中断勿重发。")
+        print("条件连发 f 1 3 e、f 1 k2 3。严格用 chain 1 3 或 chain gold card。链尾 end! 明确放弃已知余牌和费用。严格链抽牌放最后。?h2.cost=0 核对首屏手牌2，?rng=4 核对额外4伤。中断勿重发。")
         print("输出未齐可单独发 . 收尾，等上条结束符。· 仅表示控制台已读到点号。")
     if args.loop and args.lean and not args.hide_intents:
         print("短屏沿用未变状态、药名和 #长牌名。菜单和目标看本屏，brief 展开。")

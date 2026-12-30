@@ -39,11 +39,15 @@ def traffic(path, start):
     return total
 
 
-def handoff_hint(path, start):
+def handoff_hint(path, start, *, director=False):
     total = traffic(path,start) or 0
     if total < 1000:
         return ""
     # At equal starting context: extra dispatch, worker preparation and note
     # cost ~0.924 versus 0.40 per million cached input tokens (sample model).
-    calls = math.ceil(.924 / (.40e-6 * total))
-    return f"本段终端约{total/1000:.1f}k token。同等启动量下，预计还需约{calls}次模型调用才抵消交接成本。"
+    # The nested coordinator estimate is provisional. This is a hint, not
+    # a decision or a reason to change a mandatory handoff.
+    cost = .14 if director else .924
+    calls = math.ceil(cost / (.40e-6 * total))
+    prefix = "Director 试算 " if director else ""
+    return f"{prefix}本段终端约{total/1000:.1f}k token。同等启动量下，预计还需约{calls}次模型调用才抵消交接成本。"
