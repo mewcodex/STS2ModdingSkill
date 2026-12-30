@@ -315,6 +315,9 @@ def direct_debuffs(card, target, old, new, guard):
     return result
 
 
+HIT_FIELDS = frozenset(("damage", "calculateddamage", "ostydamage"))
+
+
 def damage_preview_only(old, new, target):
     """Vulnerable may increase the targeted damage. No other forecast may change."""
     if old == new:
@@ -326,8 +329,12 @@ def damage_preview_only(old, new, target):
             continue
         if a.get("enemy_index") != target:
             return False
-        x, y = (a.get("stats") or {}).get("damage"), (b.get("stats") or {}).get("damage")
-        if type(x) is not int or type(y) is not int or y < x or dict(a, stats=dict(a["stats"], damage=y)) != b:
+        fields = HIT_FIELDS.intersection(a.get("stats") or {})
+        if len(fields) != 1:
+            return False
+        field = next(iter(fields))
+        x, y = a["stats"][field], (b.get("stats") or {}).get(field)
+        if type(x) is not int or type(y) is not int or y < x or dict(a, stats={**a["stats"], field: y}) != b:
             return False
     return True
 
@@ -343,6 +350,9 @@ def preview_damage(card, stats):
         return stats["damage"]
     if (card.get("type") == "Attack" and not card.get("preview_unavailable")
             and stats is not card.get("stats")):
+        # Live per-hit fields only. Do not add modifiers or assume mixed hits.
+        if "ostydamage" in stats and "calculateddamage" not in stats:
+            return stats["ostydamage"]
         return stats.get("calculateddamage", 0)
     return 0
 
@@ -899,7 +909,7 @@ def unchanged_group_health(raw, after, args):
         return False
     previews = [card.get("stats"), card.get("preview_stats")]
     previews.extend(v.get("stats") for v in card.get("preview_by_target") or [])
-    if any({"damage", "calculateddamage"}.intersection(stats or {}) for stats in previews):
+    if any(HIT_FIELDS.intersection(stats or {}) for stats in previews):
         return False
     before, now = raw["enemies"], after["enemies"]
     ids = [e.get("instance_id") for e in before]

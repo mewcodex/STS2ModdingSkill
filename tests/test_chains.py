@@ -92,6 +92,37 @@ class Combat(unittest.TestCase):
             self.assertEqual(len(api.calls), 1)
             self.assertIn("h1" + second["name"] + why, message)
 
+    def test_vulnerable_only_changes_one_target_damage_preview(self):
+        for field in ("damage", "ostydamage", "calculateddamage"):
+            old = [dict(enemy_index=0, stats={field:6, "hitcount":1})]
+            new = [dict(enemy_index=0, stats={field:9, "hitcount":1})]
+            check = quick.chains.damage_preview_only
+            self.assertTrue(check(old, new, 0))
+            self.assertFalse(check(old, new, 1))
+            self.assertFalse(check(new, old, 0))
+            new[0]["stats"]["hitcount"] = 2
+            self.assertFalse(check(old, new, 0))
+
+    def test_osty_uses_target_preview_and_checks_pet(self):
+        for case in ("valid", "pet", "unavailable", "base_only", "other_target", "wrong_hp"):
+            a,b,c = combat()
+            for card in (a["frame"]["raw"]["hand"][0], b["frame"]["raw"]["discard_pile"][0]):
+                card.update(type="Attack", stats={"ostydamage":10})
+            player_card = a["frame"]["raw"]["hand"][0]
+            player_card["preview_stats"] = {} if case == "base_only" else {"ostydamage":6}
+            if case != "base_only":
+                player_card["preview_by_target"] = [
+                    dict(enemy_index=int(case == "other_target"), stats={"ostydamage":10})]
+            if case == "unavailable":
+                player_card["preview_unavailable"] = True
+            if case == "wrong_hp":
+                b["frame"]["raw"]["enemies"][0]["hp"] += 1
+            a["frame"]["raw"]["pets"] = [dict(hp=2)]
+            b["frame"]["raw"]["pets"] = [dict(hp=1 if case == "pet" else 2)]
+            api = Recorded(a,b,c)
+            reason = run(api, "chain 1 3")
+            self.assertEqual(len(api.calls), 2 if case == "valid" else 1, (case, reason))
+
     def test_calculated_damage_requires_live_preview(self):
         for preview, expected in [(5, 2), (4, 1), (None, 1), (5.5, 1)]:
             a,b,c = combat()
