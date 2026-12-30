@@ -276,7 +276,8 @@ def duplicate_choice_text(view):
         if not text:
             text, _ = fill_numbers(g.card_text(card), card)
         groups[card["name"]][i] = text
-    lines = {i: text or "无牌文" for group in groups.values() if len(set(group.values())) > 1
+    lines = {i: text or "无牌文" for group in groups.values()
+             if len(group) > 1 and (not any(group.values()) or len(set(group.values())) > 1)
              for i, text in group.items()}
     if len(cards) > 6 and sum(len(s) + 6 for s in lines.values()) > 480:
         return {}
