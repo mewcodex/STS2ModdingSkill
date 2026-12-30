@@ -1231,7 +1231,8 @@ internal static partial class GameStateService
             prefs?.MaxSelect ?? 1,
             GetCombatHandSelectedCount(hand),
             requiresConfirmation,
-            canConfirm);
+            canConfirm,
+            prefs?.Prompt?.LocEntryKey);
         return true;
     }
 
@@ -4863,7 +4864,8 @@ internal readonly record struct CombatHandSelectionMetadata(
     int MaxSelect,
     int SelectedCount,
     bool RequiresConfirmation,
-    bool CanConfirm);
+    bool CanConfirm,
+    string? PromptKey);
 
 internal sealed class CharacterSelectPayload
 {

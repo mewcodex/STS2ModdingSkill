@@ -1437,6 +1437,7 @@ internal static class GameActionService
         TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
+        CombatHandSelectionMetadata? nextPrompt = null;
         while (DateTime.UtcNow < deadline)
         {
             await WaitForNextFrameAsync();
@@ -1447,6 +1448,16 @@ internal static class GameActionService
                 return true;
             }
 
+            // Back-to-back hand prompts can reuse the same view with zero cards
+            // selected both times. Yield pending for a new human decision.
+            if (currentSelection.SelectedCount == 0 && !string.IsNullOrEmpty(currentSelection.PromptKey)
+                && currentSelection.PromptKey != previousSelection.PromptKey)
+            {
+                if (nextPrompt == currentSelection) return false;
+                nextPrompt = currentSelection;
+                continue;
+            }
+            nextPrompt = null;
             if (currentSelection.SelectedCount != previousSelection.SelectedCount)
             {
                 if (!currentSelection.RequiresConfirmation &&
