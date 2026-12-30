@@ -48,8 +48,9 @@ def lineup(view):
 def header(frame, short=False, drinks=None, dense=False, previous=None, lean=False, reuse_drinks=False):
     raw = frame.get("raw") or {}
     ctx, p = raw.get("context") or {}, raw.get("player") or {}
-    if frame["screen"] == "SPHERE" and not ctx and not p:
-        return (f"SPHERE {raw.get('size','?')} 工具{raw.get('tool','?')} "
+    if frame["screen"] == "SPHERE":
+        location = f"A{ctx['act']} F{ctx['floor']} " if 'act' in ctx and 'floor' in ctx else ""
+        return (f"{location}SPHERE {raw.get('size','?')} 工具{raw.get('tool','?')} "
                 f"剩{raw.get('left','?')} 次，未提供格子内容")
     potions = " ".join(f"{v.get('index','?')}{g.label(v).removesuffix('_POTION')}"
                        + (slots(drinks.get(v.get('index'), [])) if drinks is not None else "")
@@ -797,6 +798,8 @@ def inspect(view, query):
                 tip = native_text(view, f"power.{who}.{index}", v)
                 if not args or any(s in g.label(v) or s in v.get("id","") or s in tip for s in args):
                     print("自" if who == -1 else who, g.label(v), g.power_value(v), tip or g.card_text(v))
+    elif op in ("deck", "relics") and op not in p:
+        print("当前界面未提供" + ("牌组" if op == "deck" else "遗物"))
     elif op == "deck":
         deck = p.get("deck") or []
         print(len(deck), " ".join(f"d{i}{item(c)}" for i, c in enumerate(deck)) if args else grouped(deck))

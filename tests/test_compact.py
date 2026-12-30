@@ -195,11 +195,20 @@ class CompactTest(unittest.TestCase):
         opts=[option("scry",x=x,y=y) for x,y in [(0,2),(0,3),(0,6),(1,2),(1,3),(1,4)]]
         frame=dict(screen="SPHERE",options=opts,raw=dict(left=2,size="(8,8)",tool="Big"))
         self.assertIn("工具Big 剩2",brief.header(frame))
+        frame["raw"]["context"] = dict(act=2, floor=5, ascension=10, room_type="Event")
+        for dense in (False, True):
+            header = brief.header(frame, dense=dense, lean=dense)
+            self.assertIn("A2 F5 SPHERE (8,8) 工具Big 剩2", header)
+            self.assertNotIn("HP", header)
+        for query in ("deck", "relics"):
+            self.assertIn("未提供", capture(brief.inspect, dict(frame=frame), query))
         self.assertEqual(brief.menu(frame)[2].splitlines()[-1],"0-1=0,2-3 2=0,6 3-5=1,2-4")
         for extra in (option("finish_sphere"),option("scry",x=0,y=1,cost=1),
                       option("scry",x=True,y=1)):
             self.assertIsNone(brief.scry_menu(opts+[extra]))
         frame.update(options=[option("finish_sphere")])
+        frame["raw"]["left"] = 0
+        self.assertIn("剩0", brief.header(frame))
         self.assertEqual(brief.menu(frame)[2],"0=finish_sphere")
 
     def test_dot_does_not_fetch_or_submit(self):

@@ -83,6 +83,17 @@ internal static partial class GameStateService
         return [boss, new MapBoss(run.Act.SecondBossEncounter?.Id.Entry, second.coord.col, second.coord.row)];
     }
 
+    // Early overlays can be actionable without a player snapshot. Read the current
+    // room on every observation, including when a reward covers and reopens one.
+    private static object OverlayContext(RunState run) => new
+    {
+        act = run.CurrentActIndex + 1,
+        floor = run.ActFloor,
+        ascension = run.AscensionLevel,
+        room_type = run.CurrentRoom?.RoomType.ToString(),
+        bosses = VisibleBosses(run)
+    };
+
     // A fresh whitelist, not the upstream agent_view (which includes the run seed).
     public static BridgeFrame BuildBridgeFrame(BridgeCardText? text = null)
     {
@@ -110,8 +121,7 @@ internal static partial class GameStateService
             if (run.CurrentRoom?.RoomType == RoomType.RestSite && !CombatManager.Instance.IsInProgress
                 && modal is Godot.Control control && TryRestPicker(frame, control))
             {
-                frame.raw!["context"] = new { act = run.CurrentActIndex + 1, floor = run.ActFloor,
-                    ascension = run.AscensionLevel, bosses = VisibleBosses(run) };
+                frame.raw!["context"] = OverlayContext(run);
                 return frame;
             }
             frame.reason = "manual_modal_required";
@@ -124,20 +134,36 @@ internal static partial class GameStateService
         }
         if (screen is NCrystalSphereScreen sphere)
         {
-            var game = (MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame)typeof(NCrystalSphereScreen).GetField("_entity", BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(sphere)!;
-            frame.screen="SPHERE";
-            frame.raw=new(){["left"]=game.DivinationCount,["size"]=game.GridSize.ToString(),["tool"]=game.CrystalSphereTool.ToString()};
-            if(game.IsFinished){
-                var b=sphere.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NProceedButton>("%ProceedButton");
-                if(b.IsEnabled && b.IsVisibleInTree()) frame.Add("finish_sphere","finish_sphere");
-            }else foreach(var c in sphere.GetNode<Godot.Control>("%Cells").GetChildren().OfType<NCrystalSphereCell>())
+            frame.screen = "SPHERE";
+            if (typeof(NCrystalSphereScreen).GetField("_entity", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.GetValue(sphere) is not MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent.CrystalSphereMinigame game)
             {
-                if(c.Entity.IsHidden && c.IsEnabled && c.IsVisibleInTree()){
-                    int i=c.Entity.X*100+c.Entity.Y;
-                    frame.Add("scry","scry",new {x=c.Entity.X,y=c.Entity.Y},option:i);
+                frame.reason = "waiting_for_sphere";
+                return frame;
+            }
+            frame.raw = new()
+            {
+                ["context"] = OverlayContext(run),
+                ["left"] = game.DivinationCount,
+                ["size"] = game.GridSize.ToString(),
+                ["tool"] = game.CrystalSphereTool.ToString()
+            };
+            if (game.IsFinished)
+            {
+                var button = sphere.GetNode<MegaCrit.Sts2.Core.Nodes.CommonUi.NProceedButton>("%ProceedButton");
+                if (button.IsEnabled && button.IsVisibleInTree())
+                    frame.Add("finish_sphere", "finish_sphere");
+            }
+            else
+            {
+                foreach (var cell in sphere.GetNode<Godot.Control>("%Cells").GetChildren().OfType<NCrystalSphereCell>())
+                {
+                    if (!cell.Entity.IsHidden || !cell.IsEnabled || !cell.IsVisibleInTree()) continue;
+                    int x = cell.Entity.X, y = cell.Entity.Y;
+                    frame.Add("scry", "scry", new { x, y }, option: x * 100 + y);
                 }
             }
-            if(frame.options.Count>0)frame.reason="decision_available";
+            if (frame.options.Count > 0) frame.reason = "decision_available";
             return frame;
         }
         if (frame.screen is "MAIN_MENU" or "CHARACTER_SELECT" or "UNKNOWN")
