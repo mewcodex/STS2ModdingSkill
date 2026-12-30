@@ -13,6 +13,8 @@
 
 单人可选用 `quick.py --loop --lean` 精简显示。需要在同一局分段交接时，参照[单人接力](STS2-ActRelay/README.md)，全程只开一个控制台。
 
+允许少 SL 的独立单人局可给启动器加 `-AllowTacticalReload`。由游玩者明确输入 `sl 原因和改法`，原启动器只重启自己持有的进程。命令会核验当前房间的原生存档、起手与记录并自动记一次战术 SL。[使用限制与故障处理](sts2-play/references/runtime.md#单人原房间重打)。严格无 SL 局不加此开关。
+
 ## 交给 Agent
 
 将完整工具包解压到可写目录，打开该目录，让 Agent 读取本页及 `sts2-play/SKILL.md`。可以直接说「用这里的游玩技能，开一局静默猎手，A10 少 SL，打完复盘」。

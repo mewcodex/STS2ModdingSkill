@@ -10,7 +10,7 @@ store("send",String.raw`async (cmd="")=>{
  let out=""
  for(let k=0;k<3;k++){
   const send=cmd && k===0
-  const ms=/\bend\b|chain |batch |seq /.test(cmd)?2200:850
+  const ms=cmd.startsWith("sl ")?10000:/\bend\b|chain |batch |seq /.test(cmd)?2200:850
   const r=await tools.write_stdin({session_id:id,chars:send?cmd+"\n":"",yield_time_ms:send?ms:5000,max_output_tokens:6500})
   out+=r.output
   if(r.exit_code!=null){store("term",null);out+="\nexit "+r.exit_code;break}

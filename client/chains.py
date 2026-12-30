@@ -1167,6 +1167,11 @@ def run(api, obs, stamp, command, hide=False):
                 count = names[i:].count(item) if item == "gold" else 1
                 token = item if item.isdecimal() else navigation(view["frame"], item, count)
             option = step.resolve(obs, stamp, token)
+            # Only a boundary check made *before* handing the option to the bridge
+            # can claim that a specific step was not submitted.
+            boundary = getattr(api, "before_chain_step", None)
+            if boundary is not None:
+                boundary(obs, option)
         except (ValueError, IndexError, KeyError, TypeError) as exc:
             if not submitted:
                 raise

@@ -152,7 +152,18 @@ class Relay:
         # ~20k start + 1.3x terminal estimate. Don't split too early on a long act.
         return traffic >= 21000 or (traffic >= 15000 and ctx["floor"]*2 >= ctx["bosses"][0]["row"])
 
+    def before_chain_step(self, obs, option):
+        if obs["frame"]["screen"] == "MAP":
+            try:
+                self.boundary(obs, option)
+            except (ValueError,RuntimeError) as exc:
+                raise ValueError(f"{exc}，选路未提交") from exc
+
     def apply(self, obs, option):
+        self.boundary(obs, option)
+        return self.api.apply(obs, option)
+
+    def boundary(self, obs, option):
         # Also enforced for every nested chain step, before the native one-step arm.
         check(not self.closed and self.session == obs["control"]["session"] and ready(obs),
               "交接未完成、会话已变或画面未就绪")
@@ -171,7 +182,6 @@ class Relay:
             check(not boss_gate(obs["frame"]) and not any(c.get("type")=="Boss" for c in picks)
                   and not any(all(c.get(k)==args.get(k) for k in ("col","row")) for c in bosses),
                   "双首领前停止操作，请核对地图后 handoff")
-        return self.api.apply(obs, option)
 
     def map_check(self, number, boss=False, mid=False):
         import step
@@ -307,6 +317,18 @@ class Relay:
 
     def handle(self, cmd):
         check(not self.closed, "控制台已交接")
+        if cmd == "sl" or cmd.startswith("sl "):
+            import lean, step, tactical
+            check(self.session == self.get()["control"]["session"], "原会话已变，先复核")
+            fresh = tactical.restart(self.console,self.api,cmd[2:].strip(),relay=True)
+            # Preserve ownership, leg, plan, notes and the original usage offset.
+            self.session = fresh["control"]["session"]
+            self.offered = None
+            self.console = lean.Console(self, self.hide, self.descriptions)
+            self.console.handle("brief")
+            if self.console.stamp != step.key(fresh):
+                raise SystemExit("恢复后画面改变，停止并重新核对")
+            return
         if cmd == "keep":
             return self.keep()
         if cmd.startswith("handoff "):
@@ -331,7 +353,10 @@ class Relay:
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--client", type=Path, required=True, help="isolated run's client directory")
-    p.add_argument("--act", type=int, choices=(1,2,3), required=True)
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--act", type=int, choices=(1,2,3))
+    mode.add_argument("--next", metavar="STAGE", help="validate the reported handoff and inherit its flags under one lock")
+    p.add_argument("--after", type=int, help="required receipt count for --next")
     p.add_argument("--hide-intents", action="store_true")
     p.add_argument("--reward-text", action="store_true")
     p.add_argument("--extra-act", action="store_true", help="third player also owns optional act 4")
@@ -345,7 +370,23 @@ def main():
     for name in ("quick.py", "step.py", "play.py", "session.json", "pid.txt", "chains.py"):
         check((root / name).is_file(), "缺少 "+name)
     sys.path.insert(0, str(root))
-    with owner(root):
+    check((a.next is None)==(a.after is None), "--next 与 --after 必须成对使用")
+    with owner(root, existing=a.next is not None):
+        if a.next is not None:
+            check(a.next and a.after > 0 and not any((a.recover,a.hide_intents,a.reward_text,
+                  a.extra_act,a.split_boss,a.boss,a.adaptive,a.leg)), "--next 自动沿用设置，不附加模式或恢复参数")
+            from check import inspect
+            inspect(root, a.next, locked=True, after=a.after)
+            state = json.loads((root/".relay.json").read_bytes())
+            a.act, a.leg, a.boss = state["act"],state.get("leg",0),state.get("boss",False)
+            a.adaptive = state.get("adaptive",False)
+            a.hide_intents, a.reward_text, a.extra_act = state["settings"][:3]
+            a.split_boss = len(state["settings"]) == 4
+            print(f"已核对 {a.next} after={a.after}。恢复参数 --act {a.act}" +
+                  "".join(f" {flag}" for enabled,flag in (
+                    (a.leg,"--leg 1"),(a.boss,"--boss"),(a.adaptive,"--adaptive"),
+                    (a.split_boss,"--split-boss"),(a.hide_intents,"--hide-intents"),
+                    (a.reward_text,"--reward-text"),(a.extra_act,"--extra-act")) if enabled))
         import quick
         check(not a.adaptive or "h2.cost" in quick.HELP, "动态接力需要新版完整 client")
         check("end!" in quick.HELP and hasattr(quick.chains, "NOTES"), "请使用支持 end! 和 --lean 的完整新版 client")

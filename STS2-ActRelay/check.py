@@ -1,10 +1,13 @@
-"""Check a completed handoff or native result. No bridge calls or process control."""
+"""Verify a handoff or result. Optional finalization signals only the isolated launcher."""
 import argparse
 import json
+import hashlib
+import re
 import os
 import sys
 from collections import Counter
 from pathlib import Path
+from contextlib import nullcontext
 from relay import check, owner, run_id, marker, stage
 
 
@@ -47,13 +50,14 @@ def stats(root, meta):
     return f"各幕操作 {dict(moves)} SL {marks['sl']} 技术 {marks['tech']}"
 
 
-def inspect(root, expected=None, result=None, ascension=10, seed=None, character=None):
-    with owner(root, existing=True):
+def inspect(root, expected=None, result=None, ascension=10, seed=None, character=None, *, locked=False, after=None):
+    with (nullcontext() if locked else owner(root, existing=True)):
         data, meta = read(root/".relay.json"), read(root/"session.json")
         check(data["run"] == run_id(root), "局次不符")
         check((not seed or meta["seed"]==seed) and (not character or meta["character"]==character),
               "指定种子或角色不符")
         receipt = marker(root)
+        check(after is None or after == receipt["count"], "交接报告步数与记录不符")
         number, boss, leg = data["act"], data.get("boss",False), data.get("leg",0)
         settings = data["settings"]
         split = len(settings)==4 and settings[3] is True
@@ -98,6 +102,41 @@ def inspect(root, expected=None, result=None, ascension=10, seed=None, character
                 f"牌{len(player['deck'])} 遗物{len(player['relics'])} " + stats(root,meta))
 
 
+def finish(root, *, ascension=10, seed=None, character=None, stop=False):
+    """Read one isolated history, preserve it exactly, optionally signal the owning launcher."""
+    with owner(root,existing=True):
+        meta = read(root/"session.json")
+        profile = meta["profile"]
+        check(re.fullmatch("Agent115-[0-9a-f]{32}",profile), "不是独立测试档")
+        saves = Path(os.environ["APPDATA"])/profile/"default/1/modded/profile1/saves"
+        check(not (saves/"current_run.save").exists() and not (root/".sl-request.json").exists(),
+              "仍在游戏或读档中，不能收尾")
+        paths = list((saves/"history").glob("*.run"))
+        check(len(paths)==1 and paths[0].is_file() and not paths[0].is_symlink(), "未找到唯一原生战绩")
+        raw = paths[0].read_bytes()
+        result = json.loads(raw)
+        check(result["build_id"]=="v0.115.0","版本不符")
+        line = inspect(root,result=paths[0],ascension=ascension,seed=seed,character=character,locked=True)
+        check(raw==paths[0].read_bytes() and read(root/"session.json")==meta,"战绩或局次变化")
+        dest = root/"result.run"
+        if not dest.exists():
+            with dest.open("xb") as fp:
+                fp.write(raw)
+        check(not dest.is_symlink() and dest.read_bytes()==raw, "本地已有不同战绩，未覆盖")
+        report = line + " 已归档 " + hashlib.sha256(raw).hexdigest()[:12]
+        if stop:
+            pid = int((root/"pid.txt").read_text("ascii").strip())
+            check(pid>0 and pid!=os.getpid(), "PID 异常")
+            if (root/".sl-owner.json").exists():
+                identity = read(root/".sl-owner.json")
+                check(identity["pid"]==pid and identity["session"]==hashlib.sha256((root/"session.json").read_bytes()).hexdigest(),
+                      "启动器身份不符")
+            # The launcher owns its Process object. Never signal a PID from disk.
+            (root/"stop-test").touch(exist_ok=False)
+            report += " 已通知启动器退出，核对启动终端"
+        return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", required=True, type=Path)
@@ -105,8 +144,16 @@ def main():
     parser.add_argument("--seed")
     parser.add_argument("--character")
     parser.add_argument("--ascension",type=int,default=10)
-    parser.add_argument("--result", type=Path, nargs="?", const=Path("result.run"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--result", type=Path, nargs="?", const=Path("result.run"))
+    mode.add_argument("--finish",action="store_true",help="save and summarize the unique isolated native result")
+    parser.add_argument("--stop",action="store_true",help="only with --finish, signal this launcher after archiving")
     args = parser.parse_args()
+    check(not args.stop or args.finish, "--stop 只能配合 --finish")
+    if args.finish:
+        check(args.expect is None, "收尾不使用交接阶段")
+        print(finish(args.client,ascension=args.ascension,seed=args.seed,character=args.character,stop=args.stop))
+        return
     result = args.result
     if result == Path("result.run"):
         result = args.client/result

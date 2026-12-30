@@ -131,4 +131,10 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 
 单独使用 `quick.py --loop --lean` 只改显示，不换操作者。短屏仍逐次刷新菜单和敌方意图。长牌名首次带 `#编号`，改费或牌面改变时重新标注。重复的大型选牌列表只在候选顺序和牌面一致时省略，逐屏核对可选与已选下标。需要全名时 `brief`。
 
-仅在已获准接力且另有 STS2-ActRelay 工具时，新局按随附 README 用 `--adaptive --split-boss`。每段只开一个控制台，等上一段退出后运行 `check.py --client RUN/client`，照核验结果接管，幕中续段用 `--leg 1`，换幕清零。旧局沿用原参数。交接不重启游戏、不读档。不要在同一局并开 quick。没有该工具时直接用普通入口。
+仅获准接力时用 STS2-ActRelay。第一段 `relay.py --client RUN/client --act 1 --adaptive --split-boss`。上一段退出并报告 `RELAY_READY 2.1 after=403` 时，下一位直接用 `relay.py --client RUN/client --next 2.1 --after 403`，按实际标志替换阶段和步数。启动时持锁核对并继承参数，主代理长等待，常规交接不另跑检查、不转发轨迹。异常才查 `check.py`。恢复同一段用启动行打印的 `--act` 参数组加 `--recover`。只开一个控制台。旧版沿用原接管流程。结算退出后可用 `check.py --client RUN/client --finish --stop`，核对原生战绩并归档，通知本局启动器结束，再确认进程退出。
+
+## 单人原房间重打
+
+限新包的 Start-Play.ps1 和完整 client。少 SL 局按既定标准判断，启动时加 `-AllowTacticalReload`，保留原启动终端。无 SL、多人和旧入口不用。允许重打且核对手牌、药水、复活及替代打法后，战斗稳定时用 `sl 原因和改法`。原操作者直接等 §，只空读。不另发 mark、不退出、不新开游戏。读档核对通过后按新菜单操作。默认最多试一次，没有新思路就接受结果。
+
+启动器只处理本次进程和隔离档。停前停后核对存档摘要，留存 `client/sl-步数/` 下的请求、公开画面、旧 PID、日志和轨迹摘要，保留原轨迹及接力阶段。新进程起手与本房间首轮公开状态和菜单逐项一致才放行。首次决策不是战斗、记录不全、画面变化或校验失败就停。没有通过时勿重发，核对进程、原生存档、SL 归档和标记，已实际重启但未写入时补记一次。旧启动器退出后若需手动续局，先将残留的 `.sl-owner.json`、`.sl-request.json` 和 `.sl-error.json` 单独留档。技术恢复仍单列。

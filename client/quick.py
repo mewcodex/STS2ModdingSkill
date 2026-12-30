@@ -27,7 +27,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
 战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
 附 end >> piles 或 chain 1 3 >> power | relics。只在完成后附查，不能追加动作
-查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
+续 仅启动器显式开启 -AllowTacticalReload 后，战斗内 sl 原因及改法 可重打当前房间并自动记一次。mark sl 仅记录\n查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
 文 界面=可见标签，牌面=游戏格式化。目标预览另列，detail 可核对模板和原始字段。
 物 card p1 r0 查看药槽 1 与遗物 0 的游戏提示，药槽按原编号。
 收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。
@@ -356,7 +356,15 @@ def main():
     command = " ".join(args.command) or "brief"
     while True:
         try:
-            console.handle(command, args.stamp)
+            if args.loop and (command == "sl" or command.startswith("sl ")):
+                import tactical
+                fresh = tactical.restart(console, play, command[2:].strip())
+                console = Console(play, args.hide_intents, args.reward_text, lean=args.lean)
+                console.handle("brief")
+                if console.stamp != step.key(fresh):
+                    raise SystemExit("恢复后画面已变，停止并重新核对")
+            else:
+                console.handle(command, args.stamp)
         except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
             console.stamp = None
             hint = "先 brief 核对，勿自动重发"

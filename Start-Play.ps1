@@ -1,7 +1,7 @@
 #requires -Version 7.4
 param([string]$GameDir=$env:STS2_GAME_DIR,[string]$Character,[string[]]$ModDir=@(),[switch]$ContinueIsolated,[switch]$Headless,[switch]$CheckOnly,[switch]$LiteAtlases,
       [ValidateRange(1024,65535)][int]$BridgePort=18276,[switch]$LowMemory,
-      [string]$EffectChoicePanel='')
+      [string]$EffectChoicePanel='',[switch]$AllowTacticalReload)
 $ErrorActionPreference='Stop'
 function Test-EffectPanelName([string]$Name) {
     if($Name -and $Name -cnotmatch '\A[A-Za-z][A-Za-z0-9_]{0,78}EffectChoice\z'){throw 'Expected a single root control name ending in EffectChoice.'}
@@ -154,19 +154,75 @@ if ($LowMemory) {
     $gameEnv.DOTNET_GCConserveMemory='7'
     $gameEnv.DOTNET_PROCESSOR_COUNT='2'
 }
-$started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment $gameEnv -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
-try {
-    $started.PriorityClass='BelowNormal'
-    Set-Content -LiteralPath (Join-Path $client 'pid.txt') -Value $started.Id -Encoding ascii
-    $started.Id
-    $deadline = [DateTime]::UtcNow.AddMinutes(150)
-    while (!$started.WaitForExit(2000) -and !(Test-Path -LiteralPath $stop)) {
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'The isolated playtest reached its time limit' }
+$slOwner = Join-Path $client '.sl-owner.json'
+$slRequest = Join-Path $client '.sl-request.json'
+$slError = Join-Path $client '.sl-error.json'
+$slTool = Join-Path $client 'tactical.py'
+if ($AllowTacticalReload) {
+    if (!(Test-Path -LiteralPath $slTool -PathType Leaf)) { throw 'Missing client/tactical.py' }
+    foreach ($path in @($slOwner,$slRequest,$slError)) {
+        if (Test-Path -LiteralPath $path) { throw 'Previous reload state exists. Check the prior launcher and archive it first.' }
     }
-} finally {
-    if (!$started.HasExited -and (!$started.CloseMainWindow() -or !$started.WaitForExit(6000))) {
-        $started.Kill()
-        if (!$started.WaitForExit(5000)) { throw 'The isolated game did not exit' }
-    }
-    "Game $($started.Id) exited with code $($started.ExitCode)"
+    $originalSession = (Get-FileHash -LiteralPath $meta -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+$deadline = [DateTime]::UtcNow.AddMinutes(150)
+do {
+    $accepted = $null
+    if (Test-Path -LiteralPath $stop) { break }
+    $started = Start-Process -FilePath $exe -WorkingDirectory $runtime -ArgumentList $argsForGame -Environment $gameEnv -WindowStyle $(if ($Headless) { "Hidden" } else { "Normal" }) -RedirectStandardOutput (Join-Path $client 'stdout.log') -RedirectStandardError (Join-Path $client 'stderr.log') -PassThru
+    try {
+        $started.PriorityClass='BelowNormal'
+        Set-Content -LiteralPath (Join-Path $client 'pid.txt') -Value $started.Id -Encoding ascii
+        $started.Id
+        if ($AllowTacticalReload) {
+            $launchId = [guid]::NewGuid().ToString('N')
+            $identity = @{pid=$started.Id; launch=$launchId; session=$originalSession}
+            $ownerTemp = Join-Path $client ".sl-$launchId.tmp"
+            $identity | ConvertTo-Json -Compress | Set-Content -LiteralPath $ownerTemp -Encoding utf8NoBOM
+            [IO.File]::Move($ownerTemp,$slOwner)
+        }
+        $waitMs = if ($AllowTacticalReload) { 500 } else { 2000 }
+        $declined = $false
+        while (!$started.WaitForExit($waitMs) -and !(Test-Path -LiteralPath $stop)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The isolated playtest reached its time limit' }
+            if ($AllowTacticalReload -and !$declined -and (Test-Path -LiteralPath $slRequest -PathType Leaf)) {
+                # Validate before closing anything. A rejected request keeps this game running.
+                try {
+                    $digest = & python -X utf8 -B $slTool verify $started.Id $launchId
+                    if ($LASTEXITCODE -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid reload request' }
+                    if ($started.HasExited -or (Test-Path -LiteralPath $stop)) { break }
+                    $accepted = $digest
+                    break
+                } catch {
+                    $declined = $true
+                    Write-Warning "Reload declined. Current game unchanged. $_"
+                    '{"phase":"declined"}' | Set-Content -LiteralPath $slError -Encoding utf8NoBOM -ErrorAction Continue
+                }
+            }
+        }
+    } finally {
+        if (!$started.HasExited -and (!$started.CloseMainWindow() -or !$started.WaitForExit(6000))) {
+            $started.Kill()
+            if (!$started.WaitForExit(5000)) { throw 'The isolated game did not exit' }
+        }
+        "Game $($started.Id) exited with code $($started.ExitCode)"
+    }
+    if (!$accepted -or (Test-Path -LiteralPath $stop)) { break }
+    try {
+        # Only the Process object returned by this launcher has been stopped.
+        # Keep its exact executable, mods, port, environment and original deadline.
+        $archive = & python -X utf8 -B $slTool archive $started.Id $launchId $accepted
+        if ($LASTEXITCODE -or $archive -cnotmatch '^sl-[0-9]+$') { throw 'Reload archive verification failed' }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Playtest expired during reload' }
+        if (!(Test-Path -LiteralPath $continueSave -PathType Leaf)) { throw 'No native save' }
+        if (Get-NetTCPConnection -LocalPort $BridgePort -State Listen -ErrorAction SilentlyContinue) {
+            throw 'Bridge port still occupied'
+        }
+        $argsForGame = @($argsForGame | Where-Object { $_ -ne '--agent-a10' -and $_ -ne '--agent-a10-resume' -and $_ -notlike '--fullrun-seed=*' })
+        $argsForGame += '--agent-a10-resume'
+        Write-Output "Resuming isolated game after $archive"
+    } catch {
+        '{"phase":"stopped"}' | Set-Content -LiteralPath $slError -Encoding utf8NoBOM -ErrorAction Continue
+        throw
+    }
+} while ($true)
