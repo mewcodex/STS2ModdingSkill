@@ -238,7 +238,12 @@ def combat(view, plays, dense=False, previous=None):
     g.resources(raw, brief=True)
     if raw.get("commands_unavailable"):
         print("命令堆暂不可读")
-    for i, card in enumerate(raw.get("commands") or []):
+    commands = raw.get("commands") or []
+    unchanged = (dense and len(commands) >= 2 and not raw.get("commands_unavailable")
+                 and not previous.get("commands_unavailable") and commands == previous.get("commands"))
+    if unchanged:
+        print(f"命令堆同前（{len(commands)}条）")
+    for i, card in enumerate([] if unchanged else commands):
         print(f"命令{i}", g.card_text(card) or g.label(card))
     enemies, before = raw.get("enemies") or [], previous.get("enemies") or []
     if [e.get("id") for e in enemies] != [e.get("id") for e in before]:
@@ -278,7 +283,11 @@ def candidates(raw, picks, dense=False, descriptions=None):
     count = f"要求{lo}~{hi}"
     if hi == 999999999 and type(lo) is int and 0 <= lo < hi:
         count = "任意张" if lo == 0 else f"至少{lo}张"
-    print(ctx.get("purpose") or raw.get("decision"), ctx.get("source_zone", ""),
+    purpose, source = ctx.get("purpose") or raw.get("decision"), ctx.get("source_zone", "")
+    if source == "discard":
+        source = "弃牌堆"
+        purpose = "界面提示 " + str(purpose) if purpose != "combat_choice" else "战斗选牌"
+    print(purpose, source,
           f"已选{raw.get('selected_count',0)} {count}",
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])

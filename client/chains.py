@@ -781,7 +781,7 @@ def planned_sequence(first, plan):
         and (first.get("max_select") == len(plan) or (
             (first.get("selection_context") or {}).get("source_zone") == "hand"
             and len(first.get("cards") or []) == len(plan)))
-        and (first.get("selection_context") or {}).get("source_zone") in ("hand", "deck", "rows"))
+        and (first.get("selection_context") or {}).get("source_zone") in ("hand", "deck", "rows", "discard"))
 
 
 def select_token(frame, first, chosen, slot, planned=False):

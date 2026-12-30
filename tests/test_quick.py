@@ -70,6 +70,21 @@ def capture(fn, *args):
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_discard_source_separate_from_prompt(self):
+        raw = dict(selection_context=dict(source_zone="discard", purpose="upgrade"), cards=[])
+        self.assertIn("界面提示 upgrade 弃牌堆", capture(brief.candidates, raw, []))
+
+    def test_command_stack_summary_requires_same_order(self):
+        v = state()
+        raw = v["frame"]["raw"]
+        raw["commands"] = [dict(description="获得格挡"), dict(description="造成伤害")]
+        prior = copy.deepcopy(raw)
+        plays = {i: [] for i in range(len(raw["hand"]))}
+        self.assertIn("命令堆同前（2条）", capture(brief.combat, v, plays, True, prior))
+        self.assertIn("命令0 获得格挡", capture(brief.combat, v, plays, True, None))
+        prior["commands"].reverse()
+        self.assertIn("命令1 造成伤害", capture(brief.combat, v, plays, True, prior))
+
     def test_rest_picker_labels_and_disabled_actions(self):
         v = state()
         v["frame"].update(screen="REST_PICKER",

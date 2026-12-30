@@ -366,6 +366,10 @@ internal static partial class GameStateService
             var canSkip = canConfirm && selectedCount == 0 && minimum == 0;
             var choices = GetDeckSelectionOptions(screen);
             var customRows = grid is NSimpleCardSelectScreen && choices.Any(c => c.Holder != null);
+            // A generic combat grid may reuse a prompt from another effect.
+            // Derive the source only from the visible candidates, never the draw order.
+            var fromDiscard = CombatManager.Instance.IsInProgress && grid is NSimpleCardSelectScreen
+                && !customRows && choices.Count > 0 && choices.All(c => c.Card.Pile?.Type == PileType.Discard);
             if (chosen != null)
                 raw["selected_indices"] = Enumerable.Range(0, choices.Count)
                     .Where(i => chosen.Contains(choices[i].Card)).ToArray();
@@ -388,7 +392,7 @@ internal static partial class GameStateService
                     _ => selected.kind.Contains("upgrade") ? "upgrade" : selected.kind.Contains("transform") ? "transform" :
                         selected.kind.Contains("enchant") ? "enchant" : CombatManager.Instance.IsInProgress ? "combat_choice" : "unknown",
                 },
-                source_zone = customRows ? "rows" : selected.kind.StartsWith("combat_hand") ? "hand" :
+                source_zone = customRows ? "rows" : fromDiscard ? "discard" : selected.kind.StartsWith("combat_hand") ? "hand" :
                     selected.kind.StartsWith("deck_") ? "deck" : "unknown",
                 source_id = "unknown", min_select = minimum, max_select = maximum,
                 can_skip = canSkip, in_combat = CombatManager.Instance.IsInProgress, provenance = "gui_selector",
