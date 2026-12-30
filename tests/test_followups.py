@@ -200,11 +200,19 @@ class TestFollowups(unittest.TestCase):
 
     def test_confirm_after_exact_marks(self):
         for status in ("completed", "pending"):
-            api = Recorded(optional_picker("ABCD",zone="deck"),
-                           optional_picker("ABCD",[2],"deck"),nav(),status=status)
-            run(api,"chain c2 confirm")
-            self.assertEqual(api.calls[-1]["action"], "confirm_selection")
-            self.assertEqual(len(api.calls), 2)
+            for zone in ("deck", "discard"):
+                a = optional_picker("ABCD", zone="deck")
+                b = optional_picker("ABCD", [2], "deck")
+                for obs in (a, b):
+                    obs["frame"]["raw"]["selection_context"]["source_zone"] = zone
+                api = Recorded(a, b, nav(), status=status)
+                run(api,"chain c2 confirm")
+                self.assertEqual(api.calls[-1]["action"], "confirm_selection")
+                self.assertEqual(len(api.calls), 2)
+                b["frame"]["raw"]["selected_indices"] = [1]
+                api = Recorded(a, b, nav(), status=status)
+                run(api,"chain c2 confirm")
+                self.assertEqual(len(api.calls), 1)
 
     def test_picker_drift_cannot_confirm(self):
         for update in (dict(can_confirm=False), dict(selected_count=0), dict(max_select=4),
@@ -252,7 +260,7 @@ class TestFollowups(unittest.TestCase):
         self.assertEqual(len(api.calls),1)
 
     def test_full_optional_grid_requires_exact_marks_and_zones(self):
-        for zone in ("deck", "rows"):
+        for zone in ("deck", "rows", "discard"):
             a, b = optional_picker("ABCD",zone="deck"), optional_picker("ABCD",[1],"deck")
             for obs in (a,b):
                 r = obs["frame"]["raw"]

@@ -795,13 +795,13 @@ def planned_picker(first, chosen):
                 src.get("purpose") == "combat_choice"
                 or (src.get("purpose") == "discard" and src.get("source_zone") in ("hand", "deck")))))
             or src.get("provenance") != "gui_selector"
-            or src.get("source_zone") not in ("hand", "deck", "rows")
+            or src.get("source_zone") not in ("hand", "deck", "rows", "discard")
             or src.get("can_skip") is not (count == 0) or src.get("min_select") != 0
             or src.get("max_select") != first.get("max_select")):
         return None
     result = dict(first, can_skip=False, selected_count=count + len(chosen),
                   selection_context=dict(src, can_skip=False))
-    if src["source_zone"] in ("deck", "rows"):
+    if src["source_zone"] in ("deck", "rows", "discard"):
         result["selected_indices"] = sorted(chosen)
     else:
         left = [c for i,c in enumerate(first["cards"]) if i not in chosen]
