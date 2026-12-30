@@ -81,6 +81,17 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_hand_stop_explains_current_slot(self):
+        for change, why in ((dict(can_play=False), "现不可打"),
+                            (dict(preview_by_target=[]), "目标预览变化")):
+            a,b,c = combat()
+            second = b["frame"]["raw"]["hand"][1]
+            second.update(change)
+            api = Recorded(a,b,c)
+            message = run(api, "chain 1 3")
+            self.assertEqual(len(api.calls), 1)
+            self.assertIn("h1" + second["name"] + why, message)
+
     def test_calculated_damage_requires_live_preview(self):
         for preview, expected in [(5, 2), (4, 1), (None, 1), (5.5, 1)]:
             a,b,c = combat()

@@ -226,6 +226,29 @@ def unit_note(before, after):
     return "、".join(changes)
 
 
+def hand_note(before, after):
+    if not isinstance(before, list) or not isinstance(after, list) or len(before) != len(after):
+        return ""
+    changes = []
+    for i, (a, b) in enumerate(zip(before, after)):
+        if a == b:
+            continue
+        if not isinstance(a, dict) or not isinstance(b, dict) or a.get("id") != b.get("id"):
+            return ""
+        name = str(b.get("name") or b.get("id") or "?").splitlines()[0][:16]
+        keys = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
+        if keys == {"can_play"} and type(b.get("can_play")) is bool:
+            why = "现可打" if b["can_play"] else "现不可打"
+        elif keys and keys <= {"preview_stats", "preview_by_target"}:
+            why = "目标预览变化" if "preview_by_target" in keys else "预览变化"
+        elif keys == {"cost"} and type(b.get("cost")) is int:
+            why = f"现{b['cost']}费"
+        else:
+            return ""
+        changes.append(f"h{i}{name}{why}")
+    return "（" + "、".join(changes) + "）" if 0 < len(changes) <= 2 else ""
+
+
 def _same(expected, actual, reasons):
     if expected == actual:
         return True
@@ -246,6 +269,8 @@ def _same(expected, actual, reasons):
             ("draw_pile_public", "抽牌堆"),
         ):
             if expected.get(field) != actual.get(field) and label not in reasons:
+                if field == "hand":
+                    label += hand_note(expected.get(field), actual.get(field))
                 if field in ("discard_pile", "exhaust_pile"):
                     label += pile_note(expected.get(field), actual.get(field))
                 if field == "player" and isinstance(expected.get(field), dict) and isinstance(actual.get(field), dict):
