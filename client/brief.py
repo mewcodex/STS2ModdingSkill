@@ -263,7 +263,10 @@ def duplicate_choice_text(view):
     """Distinguish same-name combat choices using the visible candidate order."""
     raw = view["frame"]["raw"]
     cards = raw.get("cards") or []
-    if (raw.get("selection_context") or {}).get("purpose") != "combat_choice" or not 2 <= len(cards) <= 6:
+    if (raw.get("selection_context") or {}).get("purpose") != "combat_choice" or len(cards) < 2:
+        return {}
+    if len(cards) > 6 and (not cards[0].get("name")
+                           or any(c.get("name") != cards[0]["name"] for c in cards)):
         return {}
     groups = defaultdict(dict)
     for i, card in enumerate(cards):
@@ -273,8 +276,11 @@ def duplicate_choice_text(view):
         if not text:
             text, _ = fill_numbers(g.card_text(card), card)
         groups[card["name"]][i] = text
-    return {i: text for group in groups.values() if len(set(group.values())) > 1
-            for i, text in group.items() if text}
+    lines = {i: text or "无牌文" for group in groups.values() if len(set(group.values())) > 1
+             for i, text in group.items()}
+    if len(cards) > 6 and sum(len(s) + 6 for s in lines.values()) > 480:
+        return {}
+    return lines
 
 
 def candidates(raw, picks, dense=False, descriptions=None):

@@ -103,6 +103,13 @@ class ConsoleTest(unittest.TestCase):
         r = dict(selection_context=dict(purpose="combat_choice"), cards=[a, b])
         v = dict(frame=dict(raw=r))
         self.assertEqual(brief.duplicate_choice_text(v), {0:"造成6点伤害。", 1:"获得5点格挡。"})
+        r["cards"] = [dict(a, description="")] + [b] * 7
+        texts = brief.duplicate_choice_text(v)
+        self.assertEqual((len(texts), texts[0], texts[7]), (8, "无牌文", "获得5点格挡。"))
+        r["cards"][0] = dict(a, description="长" * 480)
+        self.assertEqual(brief.duplicate_choice_text(v), {})
+        r["cards"][0] = dict(a, name="混合")
+        self.assertEqual(brief.duplicate_choice_text(v), {})
         r["cards"] = [b, b]
         self.assertEqual(brief.duplicate_choice_text(v), {})
         v["card_text"] = {"c1": dict(id="CARD.TEST", source="label", text="选择一个目标")}
