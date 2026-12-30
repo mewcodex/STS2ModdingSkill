@@ -2150,6 +2150,7 @@ internal static class GameActionService
         MegaCrit.Sts2.Core.Entities.RestSite.RestSiteOption selected, TimeSpan timeout)
     {
         var deadline = DateTime.UtcNow + timeout;
+        var disabledFrames = 0;
         while (DateTime.UtcNow < deadline)
         {
             await WaitForNextFrameAsync();
@@ -2165,10 +2166,18 @@ internal static class GameActionService
             // A previous purchase may have already enabled Proceed. Wait until
             // the selected option is consumed and any new buttons are ready.
             var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
-            if (GameStateService.CanProceed(restSiteRoom) &&
-                !options.Any(o => ReferenceEquals(o, selected)) &&
-                options.Where(o => o.IsEnabled).All(o => restSiteRoom.GetButtonForOption(o) is { IsEnabled: true }))
+            if (options == null) continue;
+            var enabled = options.Where(o => o.IsEnabled).ToArray();
+            var ready = enabled.All(o => restSiteRoom.GetButtonForOption(o) is { IsEnabled: true } button
+                && button.IsVisibleInTree());
+            var present = options.Any(o => ReferenceEquals(o, selected));
+            if (GameStateService.CanProceed(restSiteRoom) && !present && ready)
                 return true;
+            // Free choices can lock in place, leaving the main rest choice pending.
+            // Wait for another usable button so a transient global lock cannot pass.
+            disabledFrames = present && !selected.IsEnabled && enabled.Length > 0 && ready
+                && GameStateService.GetOpenModal() == null ? disabledFrames + 1 : 0;
+            if (disabledFrames >= 2) return true;
         }
 
         return false;
