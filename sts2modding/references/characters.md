@@ -47,6 +47,8 @@
 | 专属 Epoch 未制作 | 确认 `ObtainCharUnlockEpoch` 和 `CheckFifteenElitesDefeatedEpoch`、`CheckFifteenBossesDefeatedEpoch` 对该角色有缺省处理。首场精英或首领胜利就可能到达检查。保持外层胜利、统计和奖励流程原样 |
 | 建筑师结局 | 无专属会话时该版本仍给「继续」，原生 `WinRun` 可能读空台词的 `EndAttackers`。若沿用无对话流程，按角色与缺台词条件回退到原生胜利结算。制作专属会话时，用角色 ID 关联台词，实测首次、重复通关及翻译回退，确认胜利画面和胜场记录 |
 
+新角色先核对[先古之民与建筑师的对白、按钮和演出](character-integration.md#先古之民与建筑师对话)。再按[事件与遗物的角色差分](character-integration.md#事件与遗物的角色差分)区分本角色持有、其他角色取牌和无主预览。色彩哲学家是否开放、美味饼干是否画专属图由项目决定。
+
 角色专属先古奖励按[蜕变、魔典、精炼与达弗分组](character-integration.md#先古奖励与初始遗物升级)逐个核对。选人和图鉴都能打开时，另查[角色简称、未击败评语和联机台词](tooltips.md#角色文本与语言回退)。
 
 ## 从选人页进入角色设置

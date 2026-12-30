@@ -119,7 +119,7 @@
 
 <a id="先找同类原版句式"></a>[先找同类原版句式](localization.md#先找同类原版句式)
 
-<a id="卡面正文"></a>[卡面正文](localization.md#卡面正文)
+<a id="卡面正文"></a>[卡面正文](localization.md#卡面正文) · [简中卡面正文不加空格](localization.md#简中卡面正文不加空格)
 
 <a id="能量与耗能的写法"></a>[能量与耗能的写法](localization.md#能量与耗能的写法)
 
@@ -207,6 +207,10 @@
 <a id="注册角色与独立卡牌图鉴页"></a>[注册角色与独立卡牌图鉴页](character-integration.md#注册角色与独立卡牌图鉴页)
 
 <a id="先古奖励与初始遗物升级"></a>[先古奖励与初始遗物升级](character-integration.md#先古奖励与初始遗物升级)
+
+[先古之民与建筑师对话](character-integration.md#先古之民与建筑师对话)
+
+[色彩哲学家](character-integration.md#色彩哲学家) · [美味饼干、海玻璃与巨大扭蛋](character-integration.md#美味饼干海玻璃与巨大扭蛋)
 
 <a id="缺少专属-epoch-与事件台词时的处理"></a>[缺少专属 Epoch 与事件台词时的处理](character-integration.md#缺少专属-epoch-与事件台词时的处理)
 
