@@ -12,7 +12,8 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
-核 状态同前仅指本回合该单位的状态列表不变。brief 展开
+核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
+简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
 连 chain 4 7?e=1,b=5 end · 首帧菜单号，? 后检查行动前 e/b/hp/stars/t0/s0（费用/盾/血/星星/敌0血/敌0盾）
 验 chain 4 7?out=1,t0.Weak=off · 上张离手后费用、状态消失。resources 看公开面板，预期全文放在下一动作之后，如 chain 4 7 {"clocks":[]}
 简写 p.*shell=4 按当前唯一状态ID末词绑定。新加状态用完整ID
@@ -68,6 +69,16 @@ def expected(before, after, args):
 def settled_stop(status):
     """Only shorten stops after a completed action with a fresh, ready combat screen."""
     return re.fullmatch(r"(已提交\d+/\d+) 战斗结算变化(?: · (.+))?", status or "")
+
+
+def ready_picker(previous, room, raw, status):
+    """Reuse the compact layout, never the prior choices, for a ready combat picker."""
+    return (room[1] == "CARD_SELECTION" and previous is not None
+            and previous[1] in ("COMBAT", "CARD_SELECTION")
+            and room[0] == previous[0] and room[2:] == previous[2:]
+            and (raw.get("selection_context") or {}).get("in_combat") is True
+            and (status == "pending"
+                 or re.fullmatch(r"已提交(\d+)/\1 pending decision_available", status or "") is not None))
 
 
 def submit(api, obs, stamp, command, hide=False):
@@ -204,10 +215,11 @@ class Console:
         raw = frame.get("raw") or {}
         ctx, p = raw.get("context") or {}, raw.get("player") or {}
         room = (view["control"]["session"], frame["screen"], ctx.get("act"), ctx.get("floor"),
-                p.get("max_hp"), p.get("gold"), boss)
+                p.get("max_hp"), p.get("gold"), view["control"].get("combat"), boss)
         ready = view["control"]["ready"] and frame.get("reason") in (None, "decision_available")
         dense = (ready and action and explicit is None
-                 and (status == "completed" or bool(settled_stop(status))))
+                 and (status == "completed" or bool(settled_stop(status))
+                      or ready_picker(self.room, room, raw, status)))
         same_act = (self.room and room[0] == self.room[0] and room[2] == self.room[2]
                     and boss == self.room[-1])
         show_boss = (not dense or not same_act or "?" in boss or frame["screen"] == "MAP"
@@ -244,6 +256,7 @@ def main():
     play.reward_text = args.reward_text and not args.hide_intents
     if args.loop:
         print("= 表示菜单号同手牌槽，4-6→0-2 逐一对应，药槽名[菜单→敌]，商店价格[购买号]，brief 展开")
+        print("药同前、敌0只省略同回合药名或单敌名。菜单重看。c0~2表示连续相同候选，附同沿用本行附魔名。")
         print("两步已选定用 chain 1 3（同屏菜单号）或 chain gold card。抽牌放最后。中断按新菜单重选，勿重发。")
         print("输出未齐可单独发 . 收尾，等上条结束符。· 仅表示控制台已读到点号。")
     console = Console(play, args.hide_intents, args.reward_text)

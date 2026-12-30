@@ -45,7 +45,7 @@ def lineup(view):
     return step.boss_line(view) if ctx else ""
 
 
-def header(frame, short=False, drinks=None, dense=False):
+def header(frame, short=False, drinks=None, dense=False, previous=None):
     raw = frame.get("raw") or {}
     ctx, p = raw.get("context") or {}, raw.get("player") or {}
     if frame["screen"] == "SPHERE" and not ctx and not p:
@@ -55,6 +55,13 @@ def header(frame, short=False, drinks=None, dense=False):
                        + (slots(drinks.get(v.get('index'), [])) if drinks is not None else "")
                        for v in p.get("potions") or [])
     if short:
+        # Reuse only the names. Menu indices and targets are bound to this frame.
+        old = (previous or {}).get("player") or {}
+        if (dense and drinks and p.get("potions") == old.get("potions")
+                and p.get("hp") == old.get("hp") and all(v.get("id") for v in p["potions"])):
+            same = "同前 " + " ".join(f"{i}{slots(tokens)}" for i, tokens in drinks.items())
+            if len(same) + 10 <= len(potions):
+                potions = same
         return (f"{p.get('hp','?')}R{ctx.get('round','?')}E{ctx.get('energy','?')}"
                 f"B{p.get('block','?')}D{raw.get('draw_pile_count','?')} 药{potions or '-'}")
     screen = frame["screen"]
@@ -215,7 +222,9 @@ def menu(frame, drinks=None, purchases=None):
 
 
 SHORT_POWERS = {"STRENGTH": "力", "DEXTERITY": "敏", "VULNERABLE": "易伤",
-                "WEAK": "虚弱", "FRAIL": "脆弱", "THORNS": "荆棘", "ARTIFACT": "人工制品"}
+                "WEAK": "虚弱", "FRAIL": "脆弱", "THORNS": "荆棘", "ARTIFACT": "人工制品",
+                "VIGOR": "活力", "FOCUS": "集中", "POISON": "毒",
+                "WITHERING_PRESENCE": "凋萎存在", "SANDPIT": "沙坑"}
 
 
 def buffs(unit, previous=None, dense=False):
@@ -225,11 +234,38 @@ def buffs(unit, previous=None, dense=False):
         if dense and v.get("id") == f"POWER.{name}_POWER":
             name = SHORT_POWERS.get(name, name)
         return name + ("×" if name[-1:].isdigit() else "")
-    text = " ".join(f"{label(v)}{g.power_value(v)}" for v in powers)
-    if (previous and len(text) >= 14 and unit.get("id") and unit["id"] == previous.get("id")
+    tokens = [f"{label(v)}{g.power_value(v)}" for v in powers]
+    text = " ".join(tokens)
+    if (previous and len(text) >= 9 and unit.get("id") and unit["id"] == previous.get("id")
             and powers == previous.get("powers")):
         return "状态同前"
+    if dense and len(tokens) >= 2:
+        # Factor long repeated namespaces locally, keeping even duplicate effects in order.
+        groups = []
+        for v, token in zip(powers, tokens):
+            match = re.match(r"^([A-Z0-9_]{8,}?(?:_POWER_|-))(?=[A-Z])", token)
+            prefix = match[1] if match and v.get("id") == "POWER." + g.label(v) else ""
+            if prefix and groups and groups[-1][0] == prefix:
+                groups[-1][1].append(token[len(prefix):])
+            else:
+                groups.append((prefix, [token[len(prefix):]]))
+        text = " ".join(prefix + ("[" + " ".join(values) + "]" if len(values)>1 else values[0])
+                        for prefix, values in groups)
     return text
+
+
+def card_items(cards, dense):
+    """Only abbreviate a repeated long enchantment within this one printed row."""
+    names = {c.get("enchantment") for c in cards if c.get("enchantment")} if dense else set()
+    shared = next(iter(names)) if len(names) == 1 else ""
+    shared = shared if shared.startswith("ENCHANTMENT.") and len(shared) > 26 else ""
+    seen = False
+    for card in cards:
+        if shared and card.get("enchantment") == shared:
+            if seen:
+                card = dict(card, enchantment="ENCHANTMENT.同")
+            seen = True
+        yield item(card, dense)
 
 
 def combat(view, plays, dense=False, previous=None):
@@ -251,13 +287,18 @@ def combat(view, plays, dense=False, previous=None):
     if [e.get("id") for e in enemies] != [e.get("id") for e in before]:
         before = []
     for i, e in enumerate(enemies):
-        print(f"{i}{g.label(e)} {e.get('hp','?')}+{e.get('block','?')} {intent(e)}",
+        title = f"{i}{g.label(e)}"
+        if (dense and before and len(enemies) == 1 and e.get("id") and len(title) > 7
+                and g.label(e) == g.label(before[i]) and e.get("combat_index") == before[i].get("combat_index")
+                and not e.get("name")):
+            title = f"敌{i}"
+        print(f"{title} {e.get('hp','?')}+{e.get('block','?')} {intent(e)}",
               buffs(e, before[i] if before else None, dense))
     def choices(i):
         return slots(plays[i], i) if dense else "[" + (",".join(plays[i]) or "-") + "]"
-    print(" ".join(f"{i}{item(c,dense)}{choices(i)}"
-                   for i, c in enumerate(raw.get("hand") or [])))
-    for line in step.hand_effects(view):
+    print(" ".join(f"{i}{label}{choices(i)}"
+                   for i, label in enumerate(card_items(raw.get("hand") or [], dense))))
+    for line in step.hand_effects(view, dense=dense):
         print(line)
 
 
@@ -286,7 +327,7 @@ def duplicate_choice_text(view):
     return lines
 
 
-def candidates(raw, picks, dense=False, descriptions=None):
+def candidates(raw, picks, dense=False, descriptions=None, texts=None):
     ctx = raw.get("selection_context") or {}
     lo, hi = raw.get("min_select", "?"), raw.get("max_select", "?")
     count = f"要求{lo}~{hi}"
@@ -300,14 +341,27 @@ def candidates(raw, picks, dense=False, descriptions=None):
           f"已选{raw.get('selected_count',0)} {count}",
           "可确认" if raw.get("can_confirm") else "", "可跳过" if raw.get("can_skip") else "")
     chosen = set(raw.get("selected_indices") or [])
-    # One entry per instance, including disabled, selected and off-screen cards.
+    # Keep individual indices for disabled, marked or differing candidates.
     def zone(c):
         value = c.get("source_zone")
         if not value:
             return ""
         return {"Hand":"手", "Draw":"抽", "Discard":"弃", "Exhaust":"耗"}.get(value, value) + "·"
-    print(" ".join(f"c{i}{'*' if i in chosen else ''}{zone(c)}{item(c,dense)}"
-                   + ("!" if i in picks else "") for i, c in enumerate(raw.get("cards") or [])))
+    cards = raw.get("cards") or []
+    entries = []
+    start = last = None
+    for i, (c, name) in enumerate(zip(cards, card_items(cards, dense))):
+        key = None
+        if (dense and c.get("id") and c.get("index") == i and i in picks and i not in chosen
+                and i not in (descriptions or {}) and source == "deck"):
+            key = ({k:v for k,v in c.items() if k != "index"}, (texts or {}).get(f"c{i}"), name)
+        if key and last == key:
+            entries[-1] = f"c{start}~{i}{zone(c)}{name}!"
+        else:
+            entries.append(f"c{i}{'*' if i in chosen else ''}{zone(c)}{name}" + ("!" if i in picks else ""))
+            start = i
+        last = key
+    print(" ".join(entries))
     for i, text in sorted((descriptions or {}).items()):
         print(f"c{i}", text)
     for a in raw.get("alternatives") or []:
@@ -367,7 +421,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             drinks = {i: [] for i in indices}
     purchases = shop_menus(frame) if dense and screen == "SHOP" and "cards" in raw else None
     plays, picks, others = menu(frame, drinks, purchases)
-    print(header(frame, short, drinks, dense))
+    print(header(frame, short, drinks, dense, previous))
     if screen == "REST_PICKER":
         for line in raw.get("prompt") or []:
             print(g.plain_text(line))
@@ -403,7 +457,8 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             if not groups:
                 print("当前预览无牌面，可取消预览后对照各包")
         elif screen == "CARD_SELECTION":
-            candidates(raw, picks, dense, duplicate_choice_text(view) if reward_text else None)
+            candidates(raw, picks, dense, duplicate_choice_text(view) if reward_text else None,
+                       view.get("card_text"))
         elif screen == "CARDS_VIEW" and raw.get("cards"):
             print("仅查看", " ".join(f"c{i}{item(c)}" for i, c in enumerate(raw["cards"])))
         elif screen == "SHOP" and "cards" in raw:
@@ -458,6 +513,35 @@ def grouped(cards):
         name = g.card_label(c) + str(c.get("enchantment") or "")
         groups[(c.get("id"), name, compact(c.get("stats")))] += 1
     return " ".join(name + (f"×{n}" if n > 1 else "") for (_, name, _), n in groups.items())
+
+
+def draw_labels(raw):
+    """Name ID-only, unordered public draw entries, without inferring upgrades or new cards."""
+    draw = raw.get("draw_pile_public") or []
+    if not draw or any(set(c) != {"id"} or not isinstance(c["id"], str) for c in draw):
+        return None
+    names, ids = defaultdict(set), defaultdict(set)
+    for pile in ((raw.get("player") or {}).get("deck"), raw.get("hand"),
+                 raw.get("discard_pile"), raw.get("exhaust_pile")):
+        for c in pile or []:
+            key, name = c.get("id"), c.get("name")
+            if key and name:
+                name = re.sub(r"\+\d*$", "", name) if c.get("upgraded") or c.get("is_upgraded") else name
+                names[key].add(name)
+                ids[name].add(key)
+    labels = {}
+    for c in draw:
+        key = c["id"]
+        name = next(iter(names[key])) if len(names[key]) == 1 else ""
+        labels[key] = name if name and len(ids[name]) == 1 else g.label(c)
+    # Short IDs are often cheaper than localized titles. Only replace lists
+    # with enough long IDs to pay for the qualification in the header.
+    if (len(set(labels.values())) != len(labels)
+            or sum(len(k.removeprefix("CARD.")) - 3 * len(n) for k,n in labels.items()
+                   if n != k.removeprefix("CARD.")) < 18):
+        return None
+    counts = Counter(c["id"] for c in draw)
+    return " ".join(labels[k] + (f"×{n}" if n > 1 else "") for k,n in sorted(counts.items()))
 
 
 def spec_summary(spec):
@@ -525,10 +609,15 @@ def concise_details(data, *, text="", token=""):
     if not (specs and placeholder):
         info.pop("id", None)
     parts = [str(info.pop(k)) for k in ("type", "target_type", "rarity") if k in info]
-    preview = info.get("preview_stats")
+    def numbers(stats):
+        # Unify 12.0 and 12 for display only. Never round fractional previews.
+        if not isinstance(stats, dict):
+            return stats
+        return {k:int(v) if type(v) is float and v.is_integer() else v for k,v in stats.items()}
+    preview = numbers(info.get("preview_stats"))
     for k, label in (("stats", "基础"), ("preview_stats", "预览")):
         if values := info.pop(k, None):
-            parts.append(label + compact(values))
+            parts.append(label + compact(numbers(values)))
     targets = info.pop("preview_by_target", None)
     if targets:
         by_value = defaultdict(list)
@@ -538,7 +627,7 @@ def concise_details(data, *, text="", token=""):
                 info["preview_by_target"] = targets
                 break
             if entry["stats"]:
-                by_value[compact(entry["stats"])].append(str(entry["enemy_index"]))
+                by_value[compact(numbers(entry["stats"]))].append(str(entry["enemy_index"]))
         else:
             if preview and (same := by_value.pop(compact(preview), None)):
                 parts[-1] = "预览=目标" + ",".join(same) + compact(preview)
@@ -632,6 +721,8 @@ def inspect(view, query):
                 text, data = fill_numbers(text, data)
             if not full and isinstance(c.get("enchantment"), str) and c["enchantment"].startswith("ENCHANTMENT."):
                 data.pop("enchantment", None)  # Already included with its amount in the label.
+            if not full and zone in ("h","c","d","a") and data.get("shoot") is True:
+                data.pop("shoot")  # Already shown as ↗.
             print(token, label, text, compact(data) if full else
                   concise_details(data, text=text, token=token))
     elif op == "event":
@@ -652,6 +743,9 @@ def inspect(view, query):
                        for i, v in enumerate(p.get("relics") or [])))
     elif op == "piles":
         for k in ("draw_pile_public", "discard_pile", "exhaust_pile"):
+            if k == "draw_pile_public" and (names := draw_labels(r)):
+                print("抽牌堆（无序，升级未知）", names)
+                continue
             print(k, grouped(sorted(r.get(k) or [], key=lambda c: c.get("id",""))))
     elif op == "map":
         print(lineup(view) or "首领未知")

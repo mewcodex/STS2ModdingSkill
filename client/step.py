@@ -133,7 +133,7 @@ def boss_line(view):
     return line
 
 
-def combat_checks(view):
+def combat_checks(view, *, dense=False):
     """Display public counters and legal hand slots. Never decide or send a move."""
     frame = view["frame"]
     raw = frame.get("raw") or {}
@@ -158,7 +158,8 @@ def combat_checks(view):
             elif pid == "POWER.WITHERING_PRESENCE_POWER":
                 # amount is the period, not the number of plays remaining.
                 left = value if value is not None else "?"
-                yield f"凋萎存在 · 距触发 {left} 张，检查额外出牌"
+                yield (f"距凋萎{left}张，计额外出牌" if dense
+                       else f"凋萎存在 · 距触发 {left} 张，检查额外出牌")
     for power in (raw.get("player") or {}).get("powers") or []:
         pid = power.get("id")
         if pid == "POWER.SLOTH_POWER":
@@ -173,7 +174,8 @@ def combat_checks(view):
     withers = [str((c.get("stats") or {}).get("damage", "?"))
                for c in hand if c.get("id") == "CARD.WITHER"]
     if withers:
-        yield "凋萎 · 手牌面值 " + "、".join(withers) + "，核对回合末效果"
+        yield ("回合末凋萎面值 " + "、".join(withers) if dense
+               else "凋萎 · 手牌面值 " + "、".join(withers) + "，核对回合末效果")
     if (raw.get("context") or {}).get("energy") == 0:
         slots = set()
         buttons = set()
@@ -188,12 +190,24 @@ def combat_checks(view):
         if buttons:
             yield "能量为 0，仍有面板动作 · " + "、".join(sorted(buttons))
         if slots:
-            yield f"能量为 0，仍可出 hand{sorted(slots)} · 核对代价再决定是否停手"
+            yield (f"E0仍能出 h{slot_ranges(sorted(slots))}，查代价" if dense
+                   else f"能量为 0，仍可出 hand{sorted(slots)} · 核对代价再决定是否停手")
 
 
-def hand_effects(view):
+def slot_ranges(slots):
+    """Sorted nonnegative slots only. Preserve gaps."""
+    groups = []
+    for i in slots:
+        if groups and i == groups[-1][1] + 1:
+            groups[-1][1] = i
+        else:
+            groups.append([i, i])
+    return ",".join(str(a) if a == b else f"{a}-{b}" for a, b in groups)
+
+
+def hand_effects(view, *, dense=False):
     """Keep combat warnings and visible afflictions together in compact displays."""
-    yield from combat_checks(view)
+    yield from combat_checks(view, dense=dense)
     frame = view["frame"]
     raw = frame.get("raw") or {}
     if frame["screen"] != "COMBAT":
@@ -203,12 +217,15 @@ def hand_effects(view):
     for index, card in enumerate(raw.get("hand") or []):
         effect = card.get("affliction")
         if effect:
-            groups.setdefault(str(effect), []).append(str(index))
+            groups.setdefault(str(effect), []).append(index)
     if any(p.get("id") == "POWER.RINGING_POWER" for p in powers):
         yield "昏眩 RINGING · 本回合总共只能打 1 张，零费也计入"
     for effect, slots in groups.items():
         hint = " · 魂缚牌每回合合计限打 1 张" if effect == "AFFLICTION.BOUND" else ""
-        yield f"{effect} hand[{', '.join(slots)}]{hint}"
+        if dense:
+            yield f"{effect.removeprefix('AFFLICTION.')} h{slot_ranges(slots)}{hint}"
+        else:
+            yield f"{effect} hand[{', '.join(map(str, slots))}]{hint}"
 
 
 def labels(frame):

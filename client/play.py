@@ -58,6 +58,15 @@ def _remember_ready(obs):
 
 
 reward_text = False
+_probe_after = None
+
+
+def unthrottled(obs):
+    """Don't assume the local launcher's zero interval on other bridges."""
+    timing = obs.get("operation_timing") or {}
+    return (type(timing.get("min_operation_interval_ms")) is int
+            and timing["min_operation_interval_ms"] == 0
+            and timing.get("remaining_wait_ms") == 0 and timing.get("in_flight") is False)
 
 
 def get_for_read(command):
@@ -75,9 +84,15 @@ def get_for_read(command):
 
 
 def get(ready=False, *, text_slots=()):
+    global _probe_after
+    # One read in this single-client process can use the post-completion timing
+    # hint. It carries no state or authority to act, and expires in 80 ms.
+    posted, _probe_after = _probe_after, None
+    fast = ready and posted is not None and 0 <= time.monotonic() - posted < 0.08
     slots = list(dict.fromkeys((["reward"] if reward_text else []) + list(text_slots)))[:64]
     path = "/observation" + ("?card_text=" + ",".join(slots) if slots else "")
     flashes = 0
+    candidate = since = None
     for attempt in range(70 if ready else 1):
         obs = request(path)
         # An icon may still show its trigger threshold after the queue settles.
@@ -90,7 +105,23 @@ def get(ready=False, *, text_slots=()):
         if not ready or obs["control"]["ready"] or obs["frame"]["screen"] == "GAME_OVER":
             _remember_ready(obs)
             return obs
-        time.sleep(0.09)
+        wait = 0.09
+        if fast and attempt < 2 and unthrottled(obs):
+            now = time.monotonic()
+            ctrl = obs["control"]
+            if attempt == 0:
+                # If the page is still changing, rejoin the original poll schedule.
+                wait = max(0.01, posted + 0.08 - now)
+            if (ctrl.get("busy") is False and ctrl.get("session")
+                    and type(ctrl.get("revision")) is int and obs["frame"].get("options")):
+                key = ctrl["session"], ctrl["revision"]
+                if attempt == 0:
+                    candidate, since = key, now
+                elif candidate == key:
+                    # Only the bridge can say ready. Avoid the next poll just
+                    # before its 200 ms DecisionGuard window would have elapsed.
+                    wait = max(wait, min(0.125, 0.202 - (now - since)))
+        time.sleep(wait)
     return obs
 
 
@@ -107,6 +138,8 @@ def log(frame, command, status, observed_at, submitted):
 
 
 def apply(obs, option):
+    global _probe_after
+    _probe_after = None
     control = {key: obs["control"][key] for key in ("session", "revision")}
     request("/arm", {**control, "steps": 1})
     observed_at = obs.get("_observed_at")
@@ -117,7 +150,13 @@ def apply(obs, option):
         log(obs["frame"], option["command"], str(error), observed_at, submitted)
         raise
     log(obs["frame"], option["command"], ack["status"], observed_at, submitted)
-    time.sleep(0.08)
+    # After a completed action the first observation starts the next stability
+    # check. Preserve the original delay for pending and rate-limited clients.
+    if (ack["status"] != "completed" or option["command"].get("action") == "end_turn"
+            or not unthrottled(obs)):
+        time.sleep(0.08)
+    else:
+        _probe_after = time.monotonic()
     return ack["status"]
 
 
