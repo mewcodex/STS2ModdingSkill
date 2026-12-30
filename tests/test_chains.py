@@ -111,6 +111,8 @@ class Combat(unittest.TestCase):
 
     def test_hand_stop_explains_current_slot(self):
         for change, why in ((dict(can_play=False), "现不可打"),
+                            (dict(description="效果翻倍"), "牌文变化"),
+                            (dict(description="效果翻倍", preview_stats={}), "牌文和预览变化"),
                             (dict(preview_by_target=[]), "目标预览变化")):
             a,b,c = combat()
             second = b["frame"]["raw"]["hand"][1]
@@ -119,6 +121,13 @@ class Combat(unittest.TestCase):
             message = run(api, "chain 1 3")
             self.assertEqual(len(api.calls), 1)
             self.assertIn("h1" + second["name"] + why, message)
+
+    def test_many_changed_previews_stay_short(self):
+        old = [dict(id="GEM", name="蓝宝石", description="A") for _ in range(5)]
+        new = [dict(c,description="B") for c in old]
+        self.assertEqual(quick.chains.hand_note(old,new), "（h0蓝宝石牌文变化、h1蓝宝石牌文变化等5张）")
+        new[-1]["id"] = "OTHER"
+        self.assertEqual(quick.chains.hand_note(old,new), "")
 
     def test_vulnerable_only_changes_one_target_damage_preview(self):
         for field in ("damage", "ostydamage", "calculateddamage"):

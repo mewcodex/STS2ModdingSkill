@@ -253,10 +253,14 @@ def hand_note(before, after):
             why = "目标预览变化" if "preview_by_target" in keys else "预览变化"
         elif keys == {"cost"} and type(b.get("cost")) is int:
             why = f"现{b['cost']}费"
+        elif "description" in keys and keys <= {"description", "preview_stats", "preview_by_target"}:
+            why = "牌文变化" if len(keys) == 1 else "牌文和预览变化"
         else:
             return ""
         changes.append(f"h{i}{name}{why}")
-    return "（" + "、".join(changes) + "）" if 0 < len(changes) <= 2 else ""
+    if len(changes) > 2:
+        return "（" + "、".join(changes[:2]) + f"等{len(changes)}张）"
+    return "（" + "、".join(changes) + "）" if changes else ""
 
 
 def _same(expected, actual, reasons):
