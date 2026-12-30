@@ -119,7 +119,7 @@
 
 <a id="先找同类原版句式"></a>[先找同类原版句式](localization.md#先找同类原版句式)
 
-<a id="卡面正文"></a>[卡面正文](localization.md#卡面正文) · [简中卡面正文不加空格](localization.md#简中卡面正文不加空格)
+<a id="卡面正文"></a>[卡面正文](localization.md#卡面正文) · [简中卡面正文的空格](localization.md#简中卡面正文的空格)
 
 <a id="能量与耗能的写法"></a>[能量与耗能的写法](localization.md#能量与耗能的写法)
 
