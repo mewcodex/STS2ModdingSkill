@@ -81,6 +81,34 @@ def combat():
 
 
 class Combat(unittest.TestCase):
+    def test_visible_relic_counter_reset(self):
+        a,b,c = combat()
+        a["frame"]["raw"]["player"]["relics"] = [dict(id="RELIC.FAN",counter=2)]
+        after = b["frame"]["raw"]["player"]
+        after["relics"] = [dict(id="RELIC.FAN",counter=0)]
+        for command, count in (("chain 1 3?r0=0", 2), ("chain 1 3?r0=3", 1), ("chain 1 3", 1)):
+            api = Recorded(a,b,c)
+            reason = run(api, command)
+            self.assertEqual(len(api.calls), count, reason)
+            if count == 1:
+                self.assertIn("遗物r0预计", reason)
+        for update in (dict(counter=None), dict(id="RELIC.OTHER"), dict(counter=1), dict(extra=True)):
+            changed = copy.deepcopy(b)
+            changed["frame"]["raw"]["player"]["relics"][0].update(update)
+            api = Recorded(a,changed,c)
+            run(api, "chain 1 3?r0=0")
+            self.assertEqual(len(api.calls), 1)
+        for invalid in ("r1=0","r0=-1","r00=0","r0=0,r0=1"):
+            api = Recorded(a,b,c)
+            with self.assertRaises(ValueError):
+                run(api,"chain 1 3?"+invalid)
+            self.assertFalse(api.calls)
+        a["frame"]["raw"]["player"]["relics"][0]["counter"] = None
+        api = Recorded(a,b,c)
+        with self.assertRaises(ValueError):
+            run(api,"chain 1 3?r0=0")
+        self.assertFalse(api.calls)
+
     def test_hand_stop_explains_current_slot(self):
         for change, why in ((dict(can_play=False), "现不可打"),
                             (dict(preview_by_target=[]), "目标预览变化")):

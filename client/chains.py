@@ -81,10 +81,10 @@ def parse(token):
                 require("orb" not in guard, "只能核对一个新增球")
                 guard["orb"] = (orb[1], int(orb[2]), int(orb[3]))
                 continue
-            m = re.fullmatch(r"(e|b|hp|stars|out|t\d+|s\d+|(?:p|t\d+)\.\*?[\w-]+)=(\d+|-[1-9]\d*|off)", part)
+            m = re.fullmatch(r"(e|b|hp|stars|out|r(?:0|[1-9][0-9]*)|t\d+|s\d+|(?:p|t\d+)\.\*?[\w-]+)=(\d+|-[1-9]\d*|off)", part)
             require(
                 m and m[1] not in guard and (m[2].isdecimal() or "." in m[1]),
-                "条件用 e,b,hp,stars,out,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
+                "条件用 e,b,hp,stars,out,r0,t0,s0 或 p.Dexterity=-1、t0.Weak=off",
             )
             guard[m[1]] = None if m[2] == "off" else int(m[2])
     return name, guard
@@ -142,6 +142,9 @@ def matches(raw, guard):
     values = dict(e=raw["context"]["energy"], b=raw["player"]["block"], hp=raw["player"]["hp"])
     if type(raw["context"].get("stars")) is int:
         values["stars"] = raw["context"]["stars"]
+    for i, relic in enumerate(raw["player"].get("relics") or []):
+        if type(relic.get("counter")) is int:
+            values[f"r{i}"] = relic["counter"]
     for n, enemy in enumerate(raw["enemies"]):
         values[f"t{n}"] = enemy["hp"]
         values[f"s{n}"] = enemy["block"]
@@ -210,6 +213,13 @@ def unit_note(before, after):
             continue
         if k in ("hp", "block") and type(a) is int and type(b) is int:
             label += f"预计{a}实际{b}"
+        elif k == "relics" and a and b and len(a) == len(b):
+            changed = [(i,x,y) for i,(x,y) in enumerate(zip(a,b)) if x != y]
+            if len(changed) == 1:
+                i,x,y = changed[0]
+                if (type(x.get("counter")) is int and type(y.get("counter")) is int
+                        and dict(x, counter=y["counter"]) == y):
+                    label = f"遗物r{i}预计{x['counter']}实际{y['counter']}"
         elif k == "powers":
             left, right = a or [], b or []
             old = [p for p in left if p not in right]
@@ -504,9 +514,13 @@ def changed_as_planned(before, after, args, guard=None, basic=False, reasons=Non
             c["can_play"] = False
     if not basic:
         # A counter tick is benign only if the rest of the frame also matches.
-        for old, new in zip(r["player"].get("relics") or [], actual["player"].get("relics") or []):
+        for i, (old, new) in enumerate(zip(r["player"].get("relics") or [], actual["player"].get("relics") or [])):
             count = old.get("counter")
-            if isinstance(count, int) and count >= 0 and new.get("counter") == count + 1:
+            if f"r{i}" in guard:
+                if type(count) is not int or type(new.get("counter")) is not int:
+                    return False
+                old["counter"] = guard[f"r{i}"]
+            elif type(count) is int and count >= 0 and new.get("counter") == count + 1:
                 old["counter"] += 1
         if buffs:
             for c, new in zip(r["hand"], actual.get("hand") or []):
@@ -562,6 +576,11 @@ def combat_plan(obs, stamp, tokens):
         if "stars" in guard:
             require(type(raw["context"].get("stars")) is int, "当前没有星星计数")
         for key in guard:
+            if re.fullmatch(r"r\d+", key):
+                relics = public["player"].get("relics") or []
+                i = int(key[1:])
+                require(i < len(relics) and type(relics[i].get("counter")) is int,
+                        f"{key} 没有可见计数")
             if re.fullmatch(r"t\d+", key):
                 require(guard[key] > 0, "击杀后请重新观察")
             match = re.match(r"[ts](\d+)", key)
