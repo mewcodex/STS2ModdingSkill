@@ -46,20 +46,53 @@ def opening(frame, hide):
     return signature([view["screen"], view["raw"], [o["command"] for o in view["options"]]])
 
 
+def is_opening(frame):
+    """A combat can start at an untouched hand picker, before the first playable turn."""
+    raw = frame.get("raw") or {}
+    if (raw.get("context") or {}).get("round") != 1 or not frame.get("options"):
+        return False
+    if frame["screen"] == "COMBAT":
+        return True
+    if frame["screen"] != "CARD_SELECTION" or raw.get("decision") != "card_select":
+        return False
+    src = raw.get("selection_context") or {}
+    cards = raw.get("cards") or []
+    if (src.get("provenance") != "gui_selector" or src.get("in_combat") is not True
+            or src.get("source_zone") != "hand" or src.get("purpose") not in ("combat_choice", "discard")
+            or raw.get("selected_count") != 0 or raw.get("selected_indices") or not cards
+            or any(k not in raw or k not in src or src[k] != raw[k]
+                   for k in ("min_select", "max_select", "can_skip"))):
+        return False
+    # Do not sign a partial prompt. The bridge exposes one option per unselected card.
+    commands = [o["command"] for o in frame["options"]]
+    indices = [(cmd.get("args") or {}).get("indices") for cmd in commands if cmd["action"] == "select_cards"]
+    return (all(c.get("id") and c.get("index") == i for i, c in enumerate(cards))
+            and sum(cmd["action"] == "confirm_selection" for cmd in commands) == raw.get("can_confirm")
+            and indices == [str(i) for i in range(len(cards))])
+
+
+def combat_step(row):
+    # Target and effect pickers belong to the current fight, but cannot start it.
+    screen, decision = row["screen"], row["raw"].get("decision")
+    return (screen in ("COMBAT", "CARD_SELECTION")
+            or (screen == "TARGET_SELECTION" and decision == "choose_target")
+            or (screen == "EFFECT_CHOICE" and decision == "effect_choice"))
+
+
 def history(root, where, hide):
     data = (root/TRACK).read_bytes()
     lines = data.splitlines()
     require(lines and data.endswith(b"\n"), "缺完整末次回执")
     last = json.loads(lines[-1])
-    require(last["status"] in ("completed","pending") and last["screen"] in ("COMBAT","CARD_SELECTION")
+    require(last["status"] in ("completed","pending") and combat_step(last)
             and room(last["raw"]) == where, "末次回执不在当前战斗或状态异常")
     first = None
     for line in reversed(lines):
         row = json.loads(line)
-        if room(row["raw"]) != where or row["screen"] not in ("COMBAT","CARD_SELECTION"):
+        if room(row["raw"]) != where or not combat_step(row):
             break
         first = row
-    require(first and first["screen"]=="COMBAT" and first["raw"]["context"].get("round")==1,
+    require(first and is_opening(first),
             "首轮公开战斗画面不完整，改用人工核验")
     return dict(count=len(lines), trajectory=sha(data), opening=opening(first,hide))
 
@@ -93,18 +126,20 @@ def relay_key(root):
     return None
 
 
-def ready(obs):
+def ready(obs, *, restored=False):
     ctrl = obs["control"]
+    frame = obs["frame"]
     return (ctrl.get("ready") and not ctrl.get("busy") and not ctrl.get("counter_flashing")
             and not (obs.get("operation_timing") or {}).get("in_flight")
-            and obs["frame"].get("reason") in ("decision_available",None,"")
-            and obs["frame"]["screen"]=="COMBAT" and obs["frame"].get("options"))
+            and frame.get("reason") in ("decision_available",None,"") and frame.get("options")
+            and (is_opening(frame) if restored else frame["screen"]=="COMBAT"))
 
 
 def prepare(root, obs, stamp, reason, hide, pid, relay):
     require(1 <= len(reason.strip()) <= 500, "sl 后写重打原因和准备改变的打法")
     require((root/OWNER).exists(), "本局未开启 -AllowTacticalReload，未提交")
     own = ownership(root)
+    require(obs["frame"]["screen"] == "COMBAT", "只能在出牌画面发起重打，当前选择未改变")
     require(own["pid"]==int(pid) and ready(obs) and step.key(obs)==stamp, "原会话或画面已变，先核对")
     where = room(obs["frame"]["raw"])
     require(all(type(where[k]) is int for k in ("act","floor","ascension")), "幕、层或难度不明")
@@ -162,8 +197,8 @@ def publish(root, req):
 
 
 def verify_opening(root, req, obs):
-    require(ready(obs) and obs["control"].get("session") and obs["control"]["session"]!=req["previous"],
-            "未收到新会话战斗画面")
+    require(ready(obs, restored=True) and obs["control"].get("session") and obs["control"]["session"]!=req["previous"],
+            "未收到新会话的首轮出牌或初始换牌画面")
     require(room(obs["frame"]["raw"])==req["room"] and opening(obs["frame"],req["hide"])==req["opening"],
             "房间、起手、状态或菜单不匹配，停止操作")
     require(sha((root/TRACK).read_bytes())==req["trajectory"] and req["relay"]==relay_key(root),

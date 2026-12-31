@@ -15,7 +15,7 @@
 
 单人可选用 `quick.py --loop --lean` 精简显示。长局可以让主对话直接[分段交接](STS2-ActRelay/README.md#选择入口)，也可以在允许嵌套派发时使用 [Director 两级调度](STS2-ActRelay/README.md#director-两级调度)。主对话持有启动器，Director 串行换人并核验原生战绩，Player 手选本段。全程只有一名操作者。
 
-允许少 SL 的独立单人局可给启动器加 `-AllowTacticalReload`。由游玩者明确输入 `sl 原因和改法`，原启动器只重启自己持有的进程。命令会核验当前房间的原生存档、起手与记录并自动记一次战术 SL。[使用限制与故障处理](sts2-play/references/runtime.md#单人原房间重打)。严格无 SL 局不加此开关。
+允许少 SL 的独立单人局可给启动器加 `-AllowTacticalReload`。在稳定的出牌画面输入 `sl 原因和改法`，原启动器只重启自己持有的进程。命令会核验当前房间的原生存档、起手与记录并自动记一次战术 SL。遇到赌博筹码等开场换牌，重打会回到尚未选择的手牌框，由游玩者重新选牌。[使用限制与故障处理](sts2-play/references/runtime.md#单人原房间重打)。严格无 SL 局不加此开关。
 
 ## 交给 Agent
 

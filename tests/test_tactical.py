@@ -9,7 +9,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from test_quick import step, state
+from test_quick import capture, option, quick, step, state
 import tactical
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"STS2-ActRelay"))
@@ -19,6 +19,23 @@ import check as gate
 
 class ObservationConflict(RuntimeError):
     pass
+
+
+def opening_hand():
+    obs = state()
+    obs["control"]["session"] = "fresh"
+    frame = obs["frame"]
+    raw = frame["raw"]
+    raw.pop("enemies")
+    cards = raw.pop("hand")
+    cards[0].update(name="打击", id="CARD.STRIKE")
+    prefs = dict(min_select=0, max_select=999999999, can_skip=True)
+    raw.update(decision="card_select", cards=cards, selected_count=0, can_confirm=True, **prefs,
+               selection_context=dict(provenance="gui_selector", in_combat=True, source_zone="hand",
+                                      purpose="combat_choice", **prefs))
+    frame.update(screen="CARD_SELECTION", options=[option("confirm_selection")] + [
+        option("select_cards", indices=str(i)) for i in range(len(cards))])
+    return obs
 
 
 class Tactical(unittest.TestCase):
@@ -60,6 +77,130 @@ class Tactical(unittest.TestCase):
         tactical.archive(root, self.pid, self.launch, digest)
         self.write("pid.txt", self.pid + 1)
         self.write(tactical.OWNER, dict(self.owner, pid=self.pid + 1, launch="b"*32))
+
+    def write_fight(self, *screens):
+        with (self.root/tactical.TRACK).open("w", encoding="utf8") as stream:
+            for obs, action, status in screens:
+                row = dict(obs["frame"], action=action, status=status)
+                print(json.dumps(row), file=stream)
+
+    def check_picker_console(self, mode):
+        start = opening_hand()
+        self.write_fight((start, option("confirm_selection")["command"], "completed"),
+                         (self.first, option("play_card", card_index=0)["command"], "completed"))
+        api = SimpleNamespace(pid=self.pid, reward_text=True, apply=Mock(),
+                              ObservationConflict=ObservationConflict)
+        api.get = lambda ready=True: self.now if api.pid == self.pid else start
+
+        def reload(module):
+            module.pid = self.pid + 1
+
+        with patch.object(tactical, "HERE", self.root), patch.object(tactical.importlib, "reload", reload), \
+                patch.object(tactical, "publish", side_effect=self.restore) as submit:
+            if mode is None:
+                with patch.dict(sys.modules, play=api), patch.object(sys, "argv", ["quick.py", "--loop"]), \
+                        patch("builtins.input", side_effect=["sl 改换起手", "quit"]):
+                    out = capture(quick.main)
+            else:
+                self.write(".relay.json", dict(run=relay.run_id(self.root), phase="playing", director=mode,
+                                               act=3, leg=1, plan="保留引文"))
+                before = (self.root/".relay.json").read_bytes()
+                con = relay.Relay(self.root, api, 3, director=mode, adaptive=True, leg=1)
+                con.closed = False
+                con.session = self.now["control"]["session"]
+                capture(con.console.handle, "brief")
+                out = capture(con.handle, "sl 改换起手")
+                self.assertEqual((con.session, con.leg, con.console.stamp), ("fresh", 1, step.key(start)))
+                self.assertEqual((self.root/".relay.json").read_bytes(), before)
+        self.assertIn("SL 已复核", out)
+        self.assertIn("已选0", out)
+        self.assertIn("打击", out)
+        submit.assert_called_once()
+        api.apply.assert_not_called()
+        self.assertEqual([(m["kind"], m["after"]) for m in tactical.recap.notes(self.root)["marks"]], [("sl", 2)])
+
+    def test_plain_loop_leaves_restored_hand_untouched(self):
+        self.check_picker_console(None)
+
+    def test_director_normal_leaves_restored_hand_untouched(self):
+        self.check_picker_console("normal")
+
+    def test_director_lean_leaves_restored_hand_untouched(self):
+        self.check_picker_console("lean")
+
+    def test_effect_choice_is_an_intermediate_step_only(self):
+        choice = copy.deepcopy(self.first)
+        choice["frame"].update(screen="EFFECT_CHOICE", options=[option("choose_effect", index=0)])
+        choice["frame"]["raw"]["decision"] = "effect_choice"
+        effect = (choice, option("choose_effect", index=0)["command"], "completed")
+        self.write_fight(effect)
+        with self.assertRaisesRegex(ValueError, "首轮"):
+            self.request()
+        self.write_fight((self.first, option("play_card", card_index=0)["command"], "pending"), effect)
+        self.assertEqual(self.request()["opening"], tactical.opening(self.first["frame"], False))
+
+    def test_picker_is_the_first_decision_even_after_target_selection(self):
+        start = opening_hand()
+        picked = copy.deepcopy(start)
+        picked["frame"]["raw"]["selected_count"] = 1
+        target = copy.deepcopy(self.now)
+        target["frame"]["screen"] = "TARGET_SELECTION"
+        target["frame"]["raw"]["decision"] = "choose_target"
+        self.write_fight((start, option("select_cards", indices="0")["command"], "pending"),
+                          (picked, option("confirm_selection")["command"], "completed"),
+                          (self.first, option("play_card", card_index=0)["command"], "pending"),
+                          (target, option("choose_target", target_index=0)["command"], "completed"))
+        req = self.request()
+        self.assertEqual(req["opening"], tactical.opening(start["frame"], False))
+        self.assertEqual(req["count"], 4)
+        self.restore(self.root, req)
+        tactical.verify_opening(self.root, req, start)
+        for wrong in (picked, self.first, target):
+            with self.assertRaises(ValueError):
+                tactical.verify_opening(self.root, req, wrong)
+        for part in ("order", "menu", "hp", "session", "in_flight"):
+            wrong = copy.deepcopy(start)
+            f = wrong["frame"]
+            if part == "order":
+                f["raw"]["cards"].reverse()
+                for i, card in enumerate(f["raw"]["cards"]):
+                    card["index"] = i
+            elif part == "menu":
+                f["options"][0]["command"]["args"]["unexpected"] = 1
+            elif part == "hp":
+                f["raw"]["player"]["hp"] -= 1
+            elif part == "session":
+                wrong["control"]["session"] = req["previous"]
+            else:
+                wrong["operation_timing"] = dict(in_flight=True)
+            with self.subTest(part=part), self.assertRaises(ValueError):
+                tactical.verify_opening(self.root, req, wrong)
+
+    def test_never_initiate_from_a_picker_or_accept_an_incomplete_opening(self):
+        start = opening_hand()
+        with self.assertRaisesRegex(ValueError, "出牌画面"):
+            tactical.prepare(self.root, start, step.key(start), "检验", False, self.pid, False)
+        for part in ("round", "reward", "in_combat", "source_zone", "provenance", "purpose", "can_skip",
+                     "selected_count", "selected_indices", "missing_card", "missing_confirm", "no_choices"):
+            bad = copy.deepcopy(start)
+            raw = bad["frame"]["raw"]
+            if part == "round":
+                raw["context"]["round"] = 2
+            elif part == "reward":
+                raw["decision"] = "card_reward"
+            elif part in ("selected_count", "selected_indices"):
+                raw[part] = 1 if part == "selected_count" else [0]
+            elif part in ("missing_card", "missing_confirm"):
+                bad["frame"]["options"].pop(0 if part == "missing_confirm" else -1)
+            elif part == "no_choices":
+                raw["cards"] = []
+            else:
+                raw["selection_context"].pop(part)
+            self.write_fight((bad, option("confirm_selection")["command"], "completed"),
+                              (self.first, option("play_card", card_index=1)["command"], "completed"))
+            with self.subTest(part=part), self.assertRaisesRegex(ValueError, "首轮"):
+                self.request()
+        self.assertFalse((self.root/tactical.REQUEST).exists())
 
     def test_rejected_startup_reads_repeat_without_resubmission(self):
         rejected = ObservationConflict("/observation?card_text=reward HTTP 409: request_rejected")
