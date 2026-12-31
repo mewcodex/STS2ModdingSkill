@@ -17,6 +17,10 @@ import json
 from pathlib import Path
 home = Path(__file__).parent
 def get(ready=True):
+    if (home/"drift.json").exists() and (home/"console-sample.jsonl").exists():
+        last = json.loads((home/"console-sample.jsonl").read_bytes().splitlines()[-1])
+        if last["command"]=="0":
+            return json.loads((home/"drift.json").read_bytes())
     return json.loads((home/"screen.json").read_bytes())
 def get_for_read(command):
     return json.loads((home/"read.json").read_bytes()) if (home/"read.json").exists() else get()
@@ -204,6 +208,87 @@ class Director(unittest.TestCase):
         self.write("session.json", dict(profile=self.profile, character="OTHER", seed="S"))
         self.cli("--director-status", fail=True, tool="check")
         self.cli("--resume 1", fail=True)
+
+    def test_later_resume_recheck_and_reset(self):
+        (self.root/"traffic").touch()
+        self.write("next.json", room(1, 8))
+        out = self.cli("--act 1 --director normal --adaptive --split-boss", "0\nlater\nbrief\n")
+        self.assertIn("暂缓至第10层", out)
+        self.assertEqual(out.count("幕中交接 1.1"), 1)
+        self.assertEqual(self.data()["postpone"][:2], [8, 10])
+        (self.root/"traffic").unlink()
+        self.write("next.json", room(1, 9))
+        self.assertNotIn("幕中交接 1.1", self.cli("--resume 1", "0\n"))
+        self.write("next.json", room(1, 10))
+        out = self.cli("--resume 1", "0\nhandoff boss准备\n")
+        self.assertIn("幕中交接 1.1", out)
+        self.assertIn("RELAY_READY 1.1 after=3", out)
+        self.assertIsNone(self.data()["postpone"])
+        self.assertNotIn("幕中交接 1.1", self.cli("--next 1.1 --after 3"))
+
+    def test_later_early_recheck_and_last_floor(self):
+        (self.root/"traffic").touch()
+        for i, floor in enumerate((10, 11, 12)):
+            self.write(("next", "next2", "next3")[i]+".json", room(1, floor))
+        text = self.cli("--act 1 --director lean", "0\nlater\n0\nlater\n0\nlater\n")
+        self.assertIn("暂缓至第12层", text)
+        self.assertEqual(text.count("暂缓至第13层"), 2)
+        self.write("next.json", room(1, 13))
+        text = self.cli("--resume 1", "0\nlater\nhandoff plan\n")
+        self.assertIn("最后一个幕中机会", text)
+        self.assertIn("RELAY_READY 1.1 after=4", text)
+
+    def test_later_does_not_skip_act_or_boss(self):
+        (self.root/"traffic").touch()
+        self.write("next.json", room(2))
+        self.write("next2.json", room(3))
+        self.write("next3.json", room(3, 15, True))
+        self.assertIn("RELAY_READY 2 after=1", self.cli("--act 1 --director lean", "0\nlater\nhandoff a\n"))
+        self.assertIn("RELAY_READY 3 after=2", self.cli("--next 2 --after 1", "0\nhandoff b\n"))
+        text = self.cli("--next 3 --after 2", "0\nlater\nkeep\n")
+        self.assertIn("later 仅用于", text)
+        self.assertIn("预计交接收益较高", text)
+        self.assertFalse(self.data()["kept"])
+        text = self.cli("--resume 3", "keep 特殊计数需要连续追踪\n")
+        self.assertIn("建议 handoff", text)
+        self.assertTrue(self.data()["kept"])
+        self.assertEqual(len((self.root/"manual-trajectory.jsonl").read_bytes().splitlines()), 3)
+
+    def test_director_recommendation_on_public_map(self):
+        (self.root/"traffic").touch()
+        screen = room(1, 8)
+        raw = screen["frame"]["raw"]
+        raw["context"].update(room_type="Elite", bosses=raw["context"]["bosses"][:1])
+        raw["map"] = dict(rows=[[dict(row=i, col=3, type="Monster", children=[dict(row=i+1,col=3)])]
+                                for i in range(9,16)])
+        self.write("next.json", screen)
+        text = self.cli("--act 1 --director lean", "0\nkeep\nhandoff plan\n")
+        self.assertIn("建议 handoff", text)
+        self.assertIn("预计交接收益较高", text)
+        self.assertIn("RELAY_READY 1.1 after=1", text)
+        rows = [json.loads(x) for x in (self.root/"console-sample.jsonl").read_bytes().splitlines()]
+        self.assertEqual(next(r["room"] for r in rows if r["command"]=="0"), [1,8,"Elite"])
+
+    def test_normal_high_advice_allows_keep(self):
+        (self.root/"traffic").touch()
+        for i, screen in enumerate((room(2), room(3), room(3,15,True))):
+            self.write(("next","next2","next3")[i]+".json", screen)
+        self.cli("--act 1 --director normal --adaptive --split-boss", "0\nhandoff a\n")
+        self.cli("--next 2 --after 1", "0\nhandoff b\n")
+        text = self.cli("--next 3 --after 2", "0\nkeep\n")
+        self.assertIn("建议 handoff", text)
+        self.assertTrue(self.data()["kept"])
+        self.assertNotIn("建议 handoff", self.cli("--resume 3"))
+
+    def test_later_invalid_record_and_stale_map(self):
+        (self.root/"traffic").touch()
+        self.write("next.json", room(1, 8))
+        self.write("drift.json", room(1, 9))
+        text = self.cli("--act 1 --director lean", "0\nlater\n")
+        self.assertIn("交接画面变化", text)
+        self.assertIsNone(self.data()["postpone"])
+        self.write(".relay.json", dict(self.data(), postpone=[8, 13, 12345]))
+        self.assertIn("暂缓记录异常", self.cli("--resume 1", fail=True))
 
     def test_legacy_no_auto_end(self):
         self.over()

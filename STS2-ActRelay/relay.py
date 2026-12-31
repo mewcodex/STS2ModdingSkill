@@ -97,6 +97,10 @@ def stage(number, boss=False, leg=0):
     return "3B" if boss else f"{number}.{leg}" if leg else str(number)
 
 
+def last_mid(ctx, split):
+    return ctx["bosses"][0]["row"] - (5 if split and ctx["act"] == 3 else 3)
+
+
 def mid_map(frame, number, split):
     """Ordinary route choice only. Leave enough rooms to repay another cold start."""
     if frame.get("screen") != "MAP":
@@ -108,7 +112,7 @@ def mid_map(frame, number, split):
     choices = raw.get("choices") or []
     if (ctx.get("act") != number or type(floor) is not int or floor <= 0 or ctx.get("current_boss")
             or not bosses or type(bosses[0].get("row")) is not int
-            or bosses[0]["row"] - floor < (5 if split and number == 3 else 3)
+            or floor > last_mid(ctx, split)
             or not choices or any(not c.get("type") or c["type"] == "Boss" for c in choices)):
         return False
     coords = [{k:c.get(k) for k in ("row","col")} for c in choices]
@@ -129,6 +133,8 @@ class Relay:
         check(leg == 0 or (leg == 1 and adaptive and not boss), "分段接管需 --adaptive --leg 1")
         self.adaptive, self.leg = adaptive, leg
         self.defer = False
+        self.postpone = None
+        self.strong = False
         self.offered = None
         self.kept = False
         self.log = root / "console-sample.jsonl"
@@ -167,8 +173,16 @@ class Relay:
             return False
         traffic = lean.traffic(self.log,self.log_start) or 0
         ctx = frame["raw"]["context"]
-        # ~20k start + 1.3x terminal estimate. Don't split too early on a long act.
+        if self.postpone:
+            at, until, baseline = self.postpone
+            if ctx["floor"] <= at or (ctx["floor"] < until and traffic < baseline + 6000):
+                return False
         return traffic >= 21000 or (traffic >= 15000 and ctx["floor"]*2 >= ctx["bosses"][0]["row"])
+
+    def mid_offer(self):
+        if self.offered and self.offered[0] == self.console.stamp:
+            return self.offered[1]
+        return self.due(self.console.last_frame or {})
 
     def before_chain_step(self, obs, option):
         if obs["frame"]["screen"] == "MAP":
@@ -243,8 +257,14 @@ class Relay:
             check(not history.exists() or not history.stat().st_size, "本局已有操作，不能当作新局")
         self.kept = bool(data.get("kept")) and recover and data.get("phase") == "playing"
         self.log_start = self.log.stat().st_size if self.log.exists() else 0
-        if recover and data.get("phase") == "playing" and self.adaptive:
+        if recover and data.get("phase") == "playing" and (self.adaptive or self.split):
             self.defer = bool(data.get("defer"))
+            self.postpone = data.get("postpone")
+            if self.postpone is not None:
+                p = self.postpone
+                check(self.adaptive and not (self.leg or self.boss or self.defer or self.kept)
+                      and isinstance(p,list) and len(p)==3 and all(type(v) is int for v in p)
+                      and 0 < p[0] < p[1] <= p[0]+2 and p[2] >= 0, "暂缓记录异常")
             pos = data.get("log_start")
             check(type(pos) is int and 0 <= pos <= self.log_start, "分段日志不完整")
             self.log_start = pos
@@ -279,8 +299,7 @@ class Relay:
             if data.get("plan"):
                 print("交接时的计划（后续以现场与新笔记为准）", data["plan"])
             self.console.handle("resume")
-            if self.due(self.console.last_frame or {}):
-                print("已到幕中交接点，选路前 handoff 或 keep。")
+            self.offer()
         if not self.hide and hasattr(self.console, "notes"):
             self.console.notes.restore(data.get("consulted"))
             if data.get("phase") == "handoff" and self.console.notes.hits:
@@ -288,7 +307,7 @@ class Relay:
         marks = self.notes()
         print("已记录", "战术SL", marks.count("sl"), "技术恢复", marks.count("tech"))
         save(self.path, dict(run=self.run, act=self.number, settings=settings, boss=self.boss, phase="playing",
-                             adaptive=self.adaptive, leg=self.leg, defer=self.defer, log_start=self.log_start,
+                             adaptive=self.adaptive, leg=self.leg, defer=self.defer, postpone=self.postpone, log_start=self.log_start,
                              kept=self.kept, plan=data.get("plan", ""),
                              consulted=data.get("consulted", {}),
                              **({"director": self.director} if self.director else {})))
@@ -299,7 +318,7 @@ class Relay:
         return [m.get("kind") for m in recap.notes(self.root).get("marks", [])]
 
     def handoff(self, text):
-        mid = self.due(self.console.last_frame or {})
+        mid = self.mid_offer()
         boss = not mid and self.number == 3 and self.split and not (self.boss or self.kept)
         check(not self.closed and (self.number < 3 or boss or mid) and 1 <= len(text.strip()) <= 500,
               "交接点无效或未附 1~500 字计划")
@@ -311,7 +330,7 @@ class Relay:
         data = json.loads(self.path.read_bytes())
         check(run_id(self.root) == self.run == data["run"] and data["act"] == self.number
               and data["phase"] == "playing" and data.get("leg",0) == self.leg and marker(self.root) == receipt, "记录已变，停止交接")
-        data.update(phase="handoff", act=target, boss=boss, leg=int(mid), defer=False, receipt=receipt, plan=text.strip(),
+        data.update(phase="handoff", act=target, boss=boss, leg=int(mid), defer=False, postpone=None, receipt=receipt, plan=text.strip(),
                     stamp=self.console.stamp)
         if not self.hide and hasattr(self.console, "notes"):
             data["consulted"] = self.console.notes.hits
@@ -319,19 +338,41 @@ class Relay:
         self.closed = True
         return f"RELAY_READY {stage(target,boss,int(mid))} after={receipt['count']}"
 
-    def keep(self):
+    def keep(self, reason="", *, later=False):
         """Continue with the same operator. No game action or new session."""
-        if not self.closed and self.due(self.console.last_frame or {}):
+        import lean
+        mid = not self.closed and self.mid_offer()
+        if later and not mid:
+            print("later 仅用于有后续机会的幕中提示，未选路。")
+            return
+        if (not later and self.director == "lean" and self.strong and self.offered
+                and self.console.stamp == self.offered[0] and not reason.strip()):
+            print("预计交接收益较高，输入 handoff 计划。获准留任且确有必要时用 keep 简短理由。未选路。")
+            return
+        if mid:
             receipt = marker(self.root)
-            self.map_check(self.number, mid=True)
+            obs = self.map_check(self.number, mid=True)
             data = json.loads(self.path.read_bytes())
             check(data.get("phase")=="playing" and data["act"]==self.number and data.get("adaptive")
                   and not data.get("leg") and data["run"]==run_id(self.root)==self.run
                   and receipt==marker(self.root) and receipt["previous"]==self.number
                   and receipt["status"] in ("completed","pending"), "局次或记录已变")
-            save(self.path,dict(data,defer=True))
+            if later:
+                ctx = obs["frame"]["raw"]["context"]
+                floor = ctx["floor"]
+                until = min(last_mid(ctx, self.split), floor + 2)
+                if until <= floor:
+                    print("最后一个幕中机会，请 handoff 或按授权 keep。未选路。")
+                    return
+                delay = [floor, until, int(lean.traffic(self.log, self.log_start))]
+                save(self.path, dict(data, postpone=delay))
+                self.postpone = delay
+                self.offered = None
+                print(f"暂缓至第{until}层，推进后新增约6k可提前重评。未选路。")
+                return
+            save(self.path,dict(data,defer=True,postpone=None))
             self.defer = True
-            self.offered = None
+            self.postpone = self.offered = None
             print("本幕不再提示幕中交接，未选路。换幕与双首领交接不变。")
             return
         check(self.number == 3 and self.split and not (self.boss or self.kept or self.closed),
@@ -342,8 +383,9 @@ class Relay:
         check(data.get("phase")=="playing" and data["act"]==3 and not data.get("boss")
               and data["run"]==run_id(self.root)==self.run and old==marker(self.root)
               and old["previous"]==3 and old["status"] in ("completed","pending"), "局次或记录已变")
-        save(self.path,dict(data,kept=True))
+        save(self.path,dict(data,kept=True,postpone=None))
         self.kept = True
+        self.postpone = self.offered = None
         print("继续当前阶段，未选路。当前操作者负责完成结算。")
 
     def handle(self, cmd):
@@ -363,28 +405,36 @@ class Relay:
             if self.console.stamp != step.key(fresh):
                 raise SystemExit("恢复后画面改变，停止并重新核对")
             return
-        if cmd == "keep":
-            return self.keep()
+        if cmd == "later":
+            return self.keep(later=True)
+        if cmd == "keep" or cmd.startswith("keep "):
+            if ">>" in cmd or len(cmd[4:].strip()) > 120:
+                print("keep 须单独提交，理由限120字。未选路。")
+                return
+            return self.keep(cmd[4:].strip())
         if cmd.startswith("handoff "):
             print(self.handoff(cmd[8:]))
             return
         getattr(self.console, "interact", self.console.handle)(cmd)
+        self.offer()
+
+    def offer(self):
+        import lean
         f = self.console.last_frame or {}
         due = self.due(f)
+        self.strong = False
         self.offered = (self.console.stamp, due) if f.get("screen") == "MAP" else None
-        if due:
-            if self.director:
-                import lean
-                hint = lean.handoff_hint(self.log, self.log_start, director=True)
-                if hint:
-                    print(hint)
-            print(f"幕中交接 {self.number}.1，选路前 handoff 简短计划，允许留任时 keep。")
-        if self.split and not (self.boss or self.kept) and boss_gate(f):
-            import lean
-            hint = lean.handoff_hint(self.log, self.log_start, director=bool(self.director))
+        gate = self.split and not (self.boss or self.kept) and boss_gate(f)
+        if due or gate:
+            ctx = f["raw"]["context"]
+            later = due and ctx["floor"] < last_mid(ctx, self.split)
+            hint, self.strong = lean.advice(self.log, self.log_start, f, bool(self.director), self.split, later)
             if hint:
                 print(hint)
-            print("已到双首领前，暂不选路。按任务 handoff 双首领计划，允许留任时可用 keep。")
+            label = f"幕中交接 {self.number}.1" if due else "双首领前"
+            keep = "keep 简短理由" if self.strong and self.director == "lean" else "keep"
+            delay = "，暂缓用 later" if later else ""
+            print(f"{label}，选路前 handoff 计划。获准留任可用 {keep}{delay}。")
         if (self.number < 3 and f.get("screen") == "MAP" and
                 f["raw"]["context"].get("act") == self.number+1):
             print("已换幕，禁止选路。核对后输入 handoff 策略摘要")
@@ -474,6 +524,11 @@ def main():
                 if cmd != "." and not relay.closed:
                     print("§")
             display = output.getvalue()
+            if not relay.closed and relay.console.stamp:
+                import lean
+                tag = lean.room_tag(relay.console.last_frame)
+                if tag:
+                    end["room"] = tag
             with (root / "console-sample.jsonl").open("a", encoding="utf8") as log:
                 print(json.dumps(dict(submit=before, done=time.time(), command=cmd, display=display, **end),
                                  ensure_ascii=False), file=log)

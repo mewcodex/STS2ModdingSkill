@@ -33,7 +33,7 @@ description: 实际游玩《杀戮尖塔 2》Slay the Spire 2，支持单人开�
 
 普通和轻量共用手选与核验。新版独立单人局允许少 SL 时可给启动器加 `-AllowTacticalReload`，按[原房间重打](references/runtime.md#单人原房间重打)操作。严格无 SL 禁用。启动行已列出 `f 1 3 e` 时无需另读整份命令表和帮助。用[终端收尾](references/terminal.md)收齐输出，旧客户端先查本局帮助。
 
-单人用 `--lean` 精简显示。获准分段时看[接力说明](references/runtime.md#轻量接力)。用户指定 [Director 两级调度](references/runtime.md#director-两级调度)时，主对话持有启动器，Director 串行派 Player 和核验回执，Player 手选本段。用独立上下文逐级传递模型、推理强度与局次要求。全程只开一个操作控制台。联机沿用专用入口。
+单人用 `--lean` 精简显示。获准分段时看[接力说明](references/runtime.md#轻量接力)。用户指定 [Director 两级调度](references/runtime.md#director-两级调度)时，主对话持有启动器，Director 串行派 Player 和核验回执，Player 手选本段。用独立上下文逐级传递模型、推理强度与局次要求。接手 Player 先读 `PLAYER.md` 和控制台首屏，技能只补查相关段落。两种模式共用交接建议，幕中暂缓用 `later`，留任用 `keep`，均须获准。全程只开一个操作控制台。联机沿用专用入口。
 
 ### 出牌前和停手前
 
