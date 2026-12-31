@@ -349,6 +349,8 @@ def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, re
     def choices(i):
         return slots(plays[i], i) if dense else "[" + (",".join(plays[i]) or "-") + "]"
     hand = raw.get("hand") or []
+    if any(c.get("costs_x") and plays[i] for i,c in enumerate(hand)) and not (lean and previous.get("hand") and any(c.get("costs_x") for c in previous["hand"])):
+        print("X末发，连发中写 ?e=正数")
     print(" ".join(f"{i}{short_card(hand[i],label,aliases)}{choices(i)}"
                    for i, label in enumerate(card_items(hand, dense))))
     for line in step.hand_effects(view, dense=dense):
@@ -592,6 +594,17 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             if not groups:
                 print("当前预览无牌面，可取消预览后对照各包")
         elif screen == "CARD_SELECTION":
+            src = raw.get("selection_context") or {}
+            if src.get("in_combat") and raw.get("enemies") and not repeat:
+                ctx, p = raw["context"], raw["player"]
+                print(f"R{ctx.get('round')} E{ctx.get('energy')} B{p.get('block')}", buffs(p,dense=True))
+                for j, enemy in enumerate(raw["enemies"]):
+                    print(f"{j}{g.label(enemy)} {enemy['hp']}+{enemy['block']} {intent(enemy)}", buffs(enemy,dense=True))
+                if raw.get("picker_prompt"):
+                    print("提示", " ".join(g.plain_text(raw["picker_prompt"]).split())[:100])
+                if (src.get("complete_hand") and src.get("purpose") in ("combat_choice","discard")
+                        and raw.get("min_select")==raw.get("max_select")==1 and chains.visible(raw)):
+                    print("全手单选，确认留位可接 stay槽")
             candidates(raw, picks, dense, duplicate_choice_text(view) if reward_text else None,
                        view.get("card_text"), repeat)
         elif screen == "CARDS_VIEW" and raw.get("cards"):
@@ -911,4 +924,4 @@ def inspect(view, query):
             print("revision", view["control"]["revision"], "decision", r.get("decision"),
                   Counter(v["command"]["action"] for v in frame["options"]))
     else:
-        raise ValueError("未知查询，用 help 查看命令")
+        raise ValueError("未知查询，查药水/遗物用 card p0 r0，其他见 help all")

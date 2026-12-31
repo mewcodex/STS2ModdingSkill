@@ -10,6 +10,8 @@ END = ("end", "end!")
 REST = ("heal", "smith", "lift")
 K = re.compile(r"k(\d+)")
 H = re.compile(r"h(\d+)(?:@(\d+))?")
+PICK_ADD = re.compile(r"(c\d{1,6})\+([A-Za-z0-9_.-]{1,64})")
+STAY = re.compile(r"stay(\d+)(?:@(\d+))?")
 POTION = re.compile(r"p(\d+)")
 DYNAMIC = re.compile(r"(?:picked|find:(?P<name>[^@?\s]+))(?:@(?P<target>\d+))?")
 ERRORS = (ValueError, IndexError, KeyError, TypeError)
@@ -128,7 +130,7 @@ def first_alias(obs, stamp, names):
             names[0] = f"c{idx}"
     if names[0].isdecimal() and frame["screen"] in ("REST", "CHEST", "EVENT", "SHOP", "REWARD"):
         require(ch.MAP.fullmatch(names[1]) and names[0] == ch.navigation(frame, "next"),
-                "请核对唯一继续按钮，或用 next map:行:列")
+                "当前菜单号只能是继续按钮，事件选择单发，选路用 f next map:行:列:类型")
         names[0] = "next"
 
 
@@ -149,6 +151,10 @@ def compile_plan(obs, stamp, command, hide, anchor=None):
     tokens = [parse(t) for t in command.split()[1:]]
     require(2 <= len(tokens) <= 12, "f 需要 2~12 个明确动作")
     names = [t for t, _ in tokens]
+    if added := PICK_ADD.fullmatch(names[0]):
+        require(STAY.fullmatch(names[1]) and (r.get("selection_context") or {}).get("source_zone") == "hand",
+                "新增关键词仅支持全手单选后接 stay")
+        names[0] = added[1]
     first_alias(obs, stamp, names)
     combat = frame["screen"] == "COMBAT"
     initial = step.public_view(obs, hide)["frame"]["raw"] if combat else anchor
@@ -166,20 +172,42 @@ def compile_plan(obs, stamp, command, hide, anchor=None):
         if i < len(names) and names[i] == "next":
             require(src.get("purpose") == "upgrade" and src.get("source_zone") == "deck"
                     and src.get("in_combat") is False and r["context"].get("room_type") == "RestSite",
-                    "仅支持火堆升级后继续")
+                    "仅支持火堆升级后继续，其他选牌单发 f c编号")
         elif i < len(names):
             require(not hide, "隐藏意图，单步操作")
             if src.get("source_zone") == "hand":
                 hand_picker(r)
-                while i < len(names) and (m := H.fullmatch(names[i])):
+                stay = i < len(names) and STAY.fullmatch(names[i])
+                if stay:
+                    require(src.get("complete_hand") is True and len(plan)==1 and plan[0] is not None
+                            and r["min_select"] == r["max_select"] == 1
+                            and ch.visible(r) and obs["control"].get("combat"),
+                            "stay 需要完整手牌单选和公开意图")
+                    if added:
+                        require(added[2] not in (r["cards"][plan[0]].get("keywords") or []),
+                                "所选牌已有该关键词，按实际牌面核对")
+                    initial = dict(r, hand=r["cards"])
+                    used.clear()
+                while i < len(names) and (m := STAY.fullmatch(names[i]) if stay else H.fullmatch(names[i])):
                     slot = int(m[1])
-                    require(slot < len(r["cards"]) and slot not in used, "h 只能接未选走的原手牌")
+                    require(slot < len(r["cards"]) and slot not in used, "原手牌不存在、重复或已选走")
+                    if stay:
+                        card = r["cards"][slot]
+                        require(card.get("index") == slot and type(card.get("cost")) is int
+                                and card["cost"] >= 0 and not any(card.get(k) for k in
+                                    ("star_cost", "star_costs_x", "shoot", "affliction"))
+                                and card.get("target_type") in (("AnyEnemy",) if m[2] is not None
+                                                               else ("Self", "AllEnemies", "None", "RandomEnemy")),
+                                "stay 请核对槽位、目标和费用")
+                        if card.get("costs_x"):
+                            require(tokens[i][1].get("e", 0)>0 and i+1==len(names),
+                                    "stay 的 X 费牌须末发并标正能量，如 stay2?e=3")
                     args = dict(card_index=slot)
                     if m[2] is not None:
                         require(initial and ch.visible(initial) and int(m[2]) < len(initial["enemies"]),
                                 "单体目标需要选牌前的公开战斗画面")
                         args["target_index"] = int(m[2])
-                    else:
+                    elif not stay:
                         require(r["cards"][slot].get("target_type") == "Self", "单体牌须明确写 h槽@敌")
                     moves[i] = args
                     used.add(slot)
@@ -193,7 +221,7 @@ def compile_plan(obs, stamp, command, hide, anchor=None):
                         and r.get("max_select") == src.get("max_select") == 1
                         and len(plan) == 1 and plan[0] is not None
                         and DYNAMIC.fullmatch(names[i]), "仅支持明确的战斗单选入手后续打")
-            require(i == len(names) or names[i] == "end" or DYNAMIC.fullmatch(names[i]), "选牌后用 h、picked、find 或 e")
+            require(i == len(names) or names[i] == "end" or DYNAMIC.fullmatch(names[i]), "选牌后用 h、stay、picked、find 或 e，见 help pick")
     if combat:
         require(not hide and ch.visible(initial), "意图不明，单步操作")
         if m := POTION.fullmatch(names[0]):
@@ -219,8 +247,8 @@ def compile_plan(obs, stamp, command, hide, anchor=None):
             require(type(card.get("cost")) is int and card["cost"] >= 0, "费用不明")
             if card.get("costs_x"):
                 require(i+1 == len(names) or names[i+1] == "end" or names[i+1] in ch.REWARDS,
-                        "X 费只能作最后一张牌，可接 e 或领奖")
-                require(i == 0 or tokens[i][1].get("e", 0) > 0, "中途 X 费需写 ?e=预计正能量")
+                        "X 费只能作最后一张牌，可接 e 或领奖，余牌下屏再决定")
+                require(i == 0 or tokens[i][1].get("e", 0) > 0, "中途 X 费需写 ?e=预计正能量，如 f 1 3?e=2 e")
             used.add(slot)
             moves[i] = args
             i += 1
@@ -368,8 +396,15 @@ class Sequence:
         self.first = step.public_view(obs, hide)
         f = self.first["frame"]
         raw = f["raw"]
+        self.stay = bool(len(self.names)>1 and STAY.fullmatch(self.names[1]) and 0 in self.groups)
+        if self.stay:
+            origin, played = dict(raw, hand=raw["cards"]), None
         self.original = raw.get("hand") if f["screen"] == "COMBAT" else raw.get("cards")
         self.cards = list(self.original or [])
+        if self.stay and (added := PICK_ADD.fullmatch(command.split()[1])):
+            pos = self.groups[0][0]
+            card = self.cards[pos]
+            self.cards[pos] = dict(card, keywords=[*(card.get("keywords") or []), added[2]])
         self.slots = list(range(len(self.cards)))
         self.initial = raw if f["screen"] == "COMBAT" else origin
         self.before = self.initial
@@ -405,7 +440,7 @@ class Sequence:
         j = i-start
         token = ch.select_token(frame, first, plan[:j], plan[j], ch.planned_sequence(first, plan))
         if j+1 == len(plan):
-            for k in sorted((x for x in plan if x is not None), reverse=True):
+            for k in sorted((x for x in plan if x is not None and not self.stay), reverse=True):
                 self.slots.pop(k)
                 self.cards.pop(k)
             if self.from_pool and self.moves and not start:
@@ -450,6 +485,16 @@ class Sequence:
         require(f["screen"] == "COMBAT", "不在战斗出牌页")
         r = f["raw"]
         guard = self.guards[i]
+        if self.stay and i == 1:
+            ctrl, prev = view["control"], self.first["control"]
+            require(ctrl.get("combat") == prev["combat"] and type(ctrl.get("retained_from")) is int
+                    and ctrl["retained_from"] == prev["revision"], "未核实原手牌与目标留位")
+            require(r["context"].get("energy") == self.before["context"].get("energy")
+                    and r["player"]["hp"] == self.before["player"]["hp"], "选牌后费用或血量变化")
+            require(self.before["player"].get("block") == r["player"].get("block")
+                    and self.before["context"].get("stars") == r["context"].get("stars"),
+                    "选牌后格挡或星数变化")
+            verify_cards(self.cards, r["hand"], exact=True)
         check_combat(self.before, r, guard)
         verify_cards(self.cards, r["hand"])
         extra = r["hand"][len(self.cards):]
@@ -493,7 +538,7 @@ class Sequence:
         require(type(card.get("cost")) is int and card["cost"] >= 0 and card.get("can_play") is True
                 and not any(card.get(k) for k in ("star_costs_x", "shoot")), "费用或可用性变化")
         if card.get("costs_x"):
-            require(self.first["frame"]["screen"] == "COMBAT" and type(r["context"]["energy"]) is int
+            require((self.first["frame"]["screen"] == "COMBAT" or self.stay) and type(r["context"]["energy"]) is int
                     and r["context"]["energy"] > 0, "X 费须有明确正能量且从战斗首屏绑定")
         if card.get("star_cost"):
             stars = r["context"].get("stars")

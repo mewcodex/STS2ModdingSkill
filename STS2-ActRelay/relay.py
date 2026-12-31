@@ -177,7 +177,14 @@ class Relay:
             at, until, baseline = self.postpone
             if ctx["floor"] <= at or (ctx["floor"] < until and traffic < baseline + 6000):
                 return False
-        return traffic >= 21000 or (traffic >= 15000 and ctx["floor"]*2 >= ctx["bosses"][0]["row"])
+        row, floor = ctx["bosses"][0]["row"], ctx["floor"]
+        if traffic >= 21000 or (traffic >= 15000 and floor*2 >= row):
+            return True
+        # Look ahead only when a long remaining route clears the same payback
+        # test. Do not stop a chain at an early, uncertain opportunity.
+        if traffic >= 12000 and floor*3 >= row:
+            return lean.advice(self.log, self.log_start, frame, bool(self.director), self.split, False)[1]
+        return False
 
     def mid_offer(self):
         if self.offered and self.offered[0] == self.console.stamp:
@@ -216,12 +223,12 @@ class Relay:
                   and not any(all(c.get(k)==args.get(k) for k in ("col","row")) for c in bosses),
                   "双首领前停止操作，请核对地图后 handoff")
 
-    def map_check(self, number, boss=False, mid=False):
+    def map_check(self, number, boss=False, mid=False, lookup=""):
         import step
         seen = self.console.stamp
         check(seen, "请先 brief 取得可操作画面")
-        for _ in range(2):
-            obs = self.get()
+        for attempt in range(2):
+            obs = self.get_for_read("look " + lookup) if lookup and attempt else self.get()
             frame = obs["frame"]
             check(ready(obs) and step.key(obs) == seen and self.session == obs["control"]["session"],
                   "交接画面变化，先 brief 核对")
@@ -283,7 +290,11 @@ class Relay:
         self.console.handle("brief")
         check(self.console.stamp == step.key(initial), "首次观察期间画面改变，请重新核对")
         if data.get("phase") == "handoff":
-            self.map_check(self.number,self.boss, bool(self.leg))
+            query = ""
+            if not self.hide and hasattr(getattr(self.console, "notes", None), "lookup"):
+                self.console.notes.restore(data.get("consulted"))
+                query = self.console.notes.lookup(initial["frame"]["raw"], 2)
+            initial = self.map_check(self.number,self.boss, bool(self.leg), lookup=query)
             print("交接核对通过，上一位的计划仅供参考。", data["plan"])
             r = data["receipt"]
             print("上段末次请求", r["count"], r["action"], r["status"], "已在交接地图，切勿重发")

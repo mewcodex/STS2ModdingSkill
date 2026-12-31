@@ -16,6 +16,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
+选 f 3 单步，f c2 单选，裸 c2 仍只读。确认整手留位用 f c2 stay2@0，新增关键词见 help pick
 验 f 1 play:2:-:防御 连发前先核对首屏手牌槽2和牌名。选牌后请用新屏，别沿用旧号
 简 2防御@1= 或 2打击@1=→0 表示菜单号同手牌槽 2。药槽名[菜单→敌]，4-6→0-2 逐一对应
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
@@ -43,6 +44,21 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 物 card p1 r0 查看药槽 1 与遗物 0 的游戏提示，药槽按原编号。
 收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。
 读 --reward-text 普通卡奖直接列牌文，最多五张。复杂选择仍看菜单并用 card c0 c1 查。"""
+HELP_TOPICS = {
+    "": "按菜单号或 end。f 1 3 e 连打，f c2 单选，card c2 查牌。look card h0 | piles 合查。brief 展开，map 路线，known 牌文。help f / pick / reward / all",
+    "f": "f 1 3 e 用首屏菜单。f 1 3?e=2,b=8 核对费用和盾。X 费最后出，中途写 ?e=预计正能量。f 1 e! 仅放弃已知余牌与费用，抽牌、用药、选牌后不用。f p6 1 先用药。中断看已提交数，勿重发。",
+    "pick": "f c2 单选，裸 c2 查牌。f 1 k2 3 选走原槽2。f c2 h0@1 选走后打候选0。全手单选留位 f c2 stay2@0 或 f c2 stay0。明确新增一个关键词用 f c2+关键词ID stay2@0。牌组或弃牌入手用 f c2 picked@0。多选 f c2 c4 ok，自动提交省略 ok。",
+    "reward": "f 1 g card 击杀后领金开卡奖。f g potion relic card 按存在的项目领取。卡奖或火堆升级 f c2 next，可接 map:3:4:RestSite smith。其他弹窗单发。商店离开用 f leave next。事件选项单发。",
+}
+
+
+def help_topic(topic):
+    if topic == "all":
+        print(HELP, HELP_TOPICS["pick"], sep="\n")
+    else:
+        print(HELP_TOPICS.get(topic, HELP_TOPICS[""]))
+
+
 BASIC = re.compile(r"CARD\.(STRIKE|DEFEND)_(IRONCLAD|SILENT|DEFECT|REGENT|NECROBINDER|FOOL)")
 
 
@@ -111,12 +127,52 @@ class CardNotes:
         value = json.dumps([card.get(k) for k in keys], sort_keys=True)
         return hashlib.sha256(value.encode()).hexdigest()[:24]
 
+    def hit(self, key):
+        self.hits[key] = min(999, self.hits.pop(key, 0) + 1)
+        if len(self.hits) > 64:
+            del self.hits[next(iter(self.hits))]
+
+    @staticmethod
+    def equipment(raw):
+        p = raw.get("player") or {}
+        for i, item in enumerate(p.get("relics") or []):
+            if item.get("id"):
+                yield "r" + str(i), item, hashlib.sha256(("r:" + item["id"]).encode()).hexdigest()[:24]
+        for who, unit in enumerate([p, *(raw.get("enemies") or [])], -1):
+            for i, item in enumerate(unit.get("powers") or []):
+                if item.get("id"):
+                    yield f"power.{who}.{i}", item, hashlib.sha256(("p:" + item["id"]).encode()).hexdigest()[:24]
+
+    def frequent(self, raw, minimum):
+        ranking = {key: (min(count, 6), i) for i,(key,count) in enumerate(self.hits.items())}
+        items = [x for x in self.equipment(raw) if self.hits.get(x[2], 0) >= minimum]
+        return sorted(items, key=lambda x: ranking[x[2]], reverse=True)[:2]
+
+    def lookup(self, raw, minimum=1):
+        tags = [x[0] for x in self.frequent(raw, minimum)]
+        commands = ["power"] if any(t.startswith("power.") for t in tags) else []
+        relics = [t for t in tags if t.startswith("r")]
+        if relics:
+            commands.append("card " + " ".join(relics))
+        return " | ".join(commands)
+
     def remember(self, view, query):
         words = query.split()
-        if not words or words[0] not in ("card", "detail"):
+        if not words or words[0] not in ("card", "detail", "power"):
             return
         f = view["frame"]
         raw = f.get("raw") or {}
+        if words[0] == "power" or any(w.startswith("r") for w in words[1:]):
+            for token, obj, key in self.equipment(raw):
+                tip = brief.native_text(view,token,obj)
+                if token.startswith("power."):
+                    if words[0] != "power" or (words[1:] and not any(
+                            w in tip or w in obj["id"] or w in brief.g.label(obj) for w in words[1:])):
+                        continue
+                elif token not in words[1:]:
+                    continue
+                if tip:
+                    self.hit(key)
         pools = dict(h=raw.get("hand"), d=(raw.get("player") or {}).get("deck"),
                      c=raw.get("cards") if f["screen"] == "CARD_SELECTION" else None)
         for word in words[1:]:
@@ -125,9 +181,7 @@ class CardNotes:
             cards = pools[word[0]] or []
             slot = int(word[1:])
             if slot < len(cards) and (key := self.face(cards[slot])):
-                self.hits[key] = min(999, self.hits.pop(key, 0) + 1)
-                if len(self.hits) > 64:
-                    del self.hits[next(iter(self.hits))]
+                self.hit(key)
 
     def restore(self, data):
         if isinstance(data, dict):
@@ -142,7 +196,8 @@ class CardNotes:
             if key in self.hits and (not handoff or self.hits[key] >= 2):
                 faces[key] = card
         lines = []
-        for key in sorted(reversed(faces), key=self.hits.get, reverse=True):
+        order = [key for key in reversed(self.hits) if key in faces]
+        for key in sorted(order, key=lambda k: min(self.hits[k], 6), reverse=True):
             card = faces[key]
             text, _ = brief.fill_numbers(brief.g.card_text(card), card)
             if not text or "{" in text or "}" in text or len(text) > 96:
@@ -150,8 +205,12 @@ class CardNotes:
             lines.append(f"{card['name']} {text}")
             if len(lines) >= (4 if handoff else 12):
                 break
+        for token, obj, _ in self.frequent(r, 2 if handoff else 1):
+            tip = " ".join(brief.native_text(view,token,obj).split())
+            if tip and len(tip) <= 96:
+                lines.append(f"{token} {tip}")
         if lines:
-            print("本局查过的基础牌文，实战数值看当前预览")
+            print("本局查过的基础牌文与提示，实战数值看当前预览")
             print(*lines, sep="\n")
         elif not handoff:
             print("本局暂无可复用的完整牌文")
@@ -162,6 +221,27 @@ class NotSent(ValueError):
 
 
 def submit(api, obs, stamp, command, hide=False, *, anchor=None):
+    # A one-action f still binds the original stamped menu, never a partial plan.
+    single = re.fullmatch(r"(?:flow|f) +(c?)([0-9]{1,6})", command)
+    if single:
+        if not single[1]:
+            command = single[2]
+        else:
+            frame = obs["frame"]
+            r = frame.get("raw") or {}
+            index = int(single[2])
+            if frame["screen"] != "CARD_SELECTION" or index >= len(r.get("cards") or []):
+                raise NotSent("c 只选当前候选，用 card c编号 查牌")
+            card = r["cards"][index]
+            if not card.get("id") or card.get("index", index) != index:
+                raise NotSent("候选身份变化")
+            if r.get("decision") == "card_reward":
+                command = chains.one(frame, "select_card_reward", card_index=index)
+            elif (r.get("decision") == "card_select" and r.get("max_select") == 1
+                  and not r.get("selected_count") and not r.get("selected_indices")):
+                command = f"card:{index}:{card['id']}"
+            else:
+                raise NotSent("多选请核对完整计划，单点用 card:编号:原名")
     # Both navigation spellings use the same validator for extended room steps.
     extended = (command.startswith("chain ") and obs["frame"]["screen"] != "COMBAT"
                 and any(w in ("heal", "smith", "shop", "lift", "g", "ok") or w.startswith("card:")
@@ -239,6 +319,26 @@ class LastAction:
         self.last = (obs, option["command"])
         return self.api.apply(obs, option)
 
+    def selection_change(self, after):
+        if not self.last:
+            return
+        before, cmd = self.last
+        ctrl = after["control"]
+        if (cmd["action"] != "select_cards" or not chains.advanced(before, after)
+                or after["frame"]["screen"] != "COMBAT"
+                or ctrl.get("retained_from") != before["control"]["revision"]
+                or ctrl.get("combat") != before["control"].get("combat")):
+            return
+        idx = str(cmd.get("args", {}).get("indices"))
+        old, new = before["frame"]["raw"].get("cards") or [], after["frame"]["raw"].get("hand") or []
+        if not re.fullmatch(r"[0-9]{1,6}",idx) or int(idx) >= len(old) or len(old) != len(new):
+            return
+        a, b = old[int(idx)], new[int(idx)]
+        prev, current = a.get("keywords") or [], b.get("keywords") or []
+        if (a.get("id") == b.get("id") and current and current[:-1] == prev
+                and isinstance(current[-1], str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}",current[-1])):
+            return current[-1]
+
     def picker_origin(self, after):
         if self.last is None:
             return
@@ -267,6 +367,7 @@ class Console:
         self.pick_text = None
         self.pick_source = None
         self.notes = CardNotes()
+        self.seen_keywords = set()
 
     def inspect(self, view, query):
         if query == "known":
@@ -285,8 +386,8 @@ class Console:
             self.handle("brief")
 
     def handle(self, command, explicit=None):
-        if command == "help":
-            print(HELP)
+        if command == "help" or command.startswith("help "):
+            help_topic(command[4:].strip())
             return
         if explicit is None and command.startswith("brief >> "):
             command = "look brief | " + command[9:]
@@ -311,7 +412,13 @@ class Console:
                 raise NotSent(">> 后仅允许 1~8 项只读查询，查遗物用 >> card r0 r1")
             command = head
         read = getattr(self.api, "get_for_read", None)
-        if not self.hide and callable(read) and (
+        lookup = ""
+        if not self.hide and callable(read) and (command == "known" or command.startswith("look ")):
+            if "known" in [q.strip() for q in command.removeprefix("look ").split("|")]:
+                lookup = self.notes.lookup((self.last_frame or {}).get("raw") or {})
+        if lookup:
+            obs = read("look " + command.removeprefix("look ") + " | " + lookup)
+        elif not self.hide and callable(read) and (
                 command == "power" or command.startswith(("look ", "card ", "detail ", "power "))):
             obs = read(command)
         else:
@@ -338,6 +445,9 @@ class Console:
                     obs, status = submit(trace, obs, seen, command, self.hide,
                                          anchor=source[1] if source else None)
                     self.pick_source = None
+                    if not self.hide and (word := trace.selection_change(obs)) and word not in self.seen_keywords:
+                        self.seen_keywords.add(word)
+                        print(f"所选牌新增关键词 {word}。确认同效果才用 c槽+{word} 接 stay槽")
                     if (not self.hide and obs["frame"]["screen"] == "CARD_SELECTION"
                             and ((obs["frame"].get("raw") or {}).get("selection_context") or {}).get("in_combat")):
                         if origin := trace.picker_origin(obs):
@@ -441,7 +551,9 @@ class Console:
         repeat = (stable and picker and room == self.room and status == "completed"
                   and raw.get("selection_context") and raw["selection_context"] == prior_raw.get("selection_context")
                   and raw.get("cards") == prior_raw.get("cards") and view.get("card_text") == self.pick_text
-                  and raw.get("decision") == prior_raw.get("decision"))
+                  and raw.get("decision") == prior_raw.get("decision")
+                  and all(raw.get(k)==prior_raw.get(k) for k in ("picker_prompt","enemies","context"))
+                  and all(p.get(k)==(prior_raw.get("player") or {}).get(k) for k in ("block","powers")))
         self.pick_text = view.get("card_text") if picker else None
         reuse_drinks = (stable and (active_pick or frame["screen"]=="COMBAT") and p.get("potions")
                         and p["potions"] == (prior_raw.get("player") or {}).get("potions")
@@ -458,10 +570,11 @@ class Console:
         self.stamp = stamp if obs["control"]["ready"] else None
         self.last_frame = frame if self.stamp else None
         if follow and status == "completed" and ready:
-            if not self.hide and callable(read) and any(q.split()[0] in ("power", "card") for q in follow):
+            lookup = self.notes.lookup(raw) if not self.hide and "known" in follow else ""
+            if not self.hide and callable(read) and (lookup or any(q.split()[0] in ("power", "card") for q in follow)):
                 # Never attach a tooltip from a later frame to an earlier decision.
                 try:
-                    extra = read("look " + " | ".join(follow))
+                    extra = read("look " + " | ".join(follow + ([lookup] if lookup else [])))
                     if not chains.normal(extra) or step.key(extra) != self.stamp:
                         raise ValueError("附查画面变化")
                     view = step.public_view(extra)
@@ -488,8 +601,8 @@ def main():
     args = cli.parse_args()
     if args.loop and (args.command or args.stamp):
         cli.error("--loop 先展示当前画面，逐行输入命令")
-    if args.command == ["help"]:
-        print(HELP)
+    if args.command[:1] == ["help"]:
+        help_topic(" ".join(args.command[1:]))
         return
     import play
     play.reward_text = args.reward_text and not args.hide_intents

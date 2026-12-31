@@ -19,6 +19,19 @@ internal sealed class ModelBridgeServer : IDisposable
     private readonly SemaphoreSlim _requests = new(8);
     private string? _discovery;
     private BridgeFrame? _lastFrame;
+    // Short-lived control proof for a single selection. Never export object handles.
+    private (long Revision, string Combat, object[] Order)? _selection;
+    private long? RetainedFrom(BridgeFrame frame)
+    {
+        if (_selection is not { } before) return null;
+        if (before.Combat != _guard.Combat)
+        {
+            _selection = null;
+            return null;
+        }
+        if (frame.screen != "COMBAT" || frame.HandTargetOrder is not { } after) return null;
+        return before.Order.SequenceEqual(after, ReferenceEqualityComparer.Instance) ? before.Revision : null;
+    }
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = false };
 
     public void Start()
@@ -74,6 +87,7 @@ internal sealed class ModelBridgeServer : IDisposable
             control = new {
                 session = _guard.Session, combat = _guard.Combat, revision = _guard.Revision,
                 counter_flashing = frame.CounterFlashing,
+                retained_from = RetainedFrom(frame),
                 ready = _guard.Ready, busy = _guard.Busy, armed = _guard.Armed(Environment.TickCount64),
                 can_execute = _guard.Ready && _guard.Armed(Environment.TickCount64) && timing.remaining_wait_ms == 0,
             },
@@ -127,6 +141,8 @@ internal sealed class ModelBridgeServer : IDisposable
                     var option = frame.options.SingleOrDefault(o => o.id == body.option_id)
                         ?? throw new ApiException(409, "illegal_option", "Option not present in the current decision.");
                     _guard.Begin(body.session, body.revision, body.request_id, Environment.TickCount64);
+                    _selection = frame.screen == "CARD_SELECTION" && frame.HandTargetOrder is { } order
+                        && option.Native.action == "select_deck_card" ? (_guard.Revision, _guard.Combat, order) : null;
                     Interlocked.Exchange(ref actionAdmitted, 1);
                     var succeeded = false;
                     try

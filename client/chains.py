@@ -798,7 +798,7 @@ def combat_token(view, args, guard, *, forgo=None, known_loss=0):
             r["context"]["energy"] == 0
             and not (r.get("combat_panels") or r.get("commands") or r.get("commands_unavailable"))
             and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
-            "有费用或其他动作，请复核后单发 end",
+            "有费用或其他动作，请复核后单发 end。下次已决定放弃原有余牌和费用可在出牌链末用 e!",
         )
         # flow has checked the exact visible Burn/Infection sum. Other alerts
         # still block the action, including countdowns and afflictions.

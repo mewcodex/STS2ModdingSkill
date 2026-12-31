@@ -35,6 +35,7 @@ internal sealed class BridgeFrame
     public Dictionary<string, object?>? raw { get; set; }
     public List<BridgeOption> options { get; } = new();
     // Identity guards are trusted control metadata, NEVER actor features.
+    [JsonIgnore] public object[]? HandTargetOrder { get; set; }
     [JsonIgnore] public object? RunIdentity { get; set; }
     [JsonIgnore] public object? CombatIdentity { get; set; }
     [JsonIgnore] public bool CounterFlashing { get; set; }
@@ -358,6 +359,20 @@ internal static partial class GameStateService
             return frame;
         }
 
+        void AddPublicEnemies()
+        {
+            raw["enemies"] = enemies.Select((e, i) => new {
+                instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
+                max_hp = e.MaxHp, block = e.Block, is_hittable = e.IsHittable,
+                powers = PublicPowers(e),
+                intents = (HidesIntent(e) || HidesIntent(player.Creature)
+                    ? new[] { new { type = "未知", damage = (int?)null, hits = (int?)null } }
+                    : BuildEnemyIntentPayloads(e).Select(intent => new {
+                    type = intent.intent_type, damage = intent.total_damage, hits = intent.hits,
+                }).ToArray()),
+            }).ToArray();
+        }
+
         var isSelectionScreen = screen is NCardGridSelectionScreen or NChooseACardSelectionScreen
             || TryGetCombatHandSelection(screen, out _);
         var selected = isSelectionScreen ? BuildSelectionPayload(screen) : null;
@@ -411,7 +426,23 @@ internal static partial class GameStateService
             raw["max_select"] = maximum;
             raw["selected_count"] = selectedCount;
             raw["can_skip"] = canSkip;
+            // Only the visible candidates, never the rest of a filtered hand.
+            var activePicker = CombatManager.Instance.IsInProgress && combat != null && pcs != null;
+            var wholeHand = activePicker && handSelection && !customRows && choices.Count > 0
+                && choices.Count == pcs!.Hand.Cards.Count
+                && choices.Select((c, i) => ReferenceEquals(c.Card, pcs.Hand.Cards[i])).All(x => x);
+            if (activePicker)
+            {
+                AddPublicEnemies();
+                frame.Identities.AddRange(enemies);
+                if (text != null)
+                    for (var i = 0; i < enemies.Count; i++) text.ReadPowers(enemies[i], i);
+                if (!string.IsNullOrWhiteSpace(selected.prompt)) raw["picker_prompt"] = selected.prompt;
+                if (wholeHand && minimum == 1 && maximum == 1 && selectedCount == 0)
+                    frame.HandTargetOrder = pcs!.Hand.Cards.Cast<object>().Concat(enemies).ToArray();
+            }
             raw["selection_context"] = new {
+                complete_hand = wholeHand,
                 purpose = prefs?.Prompt?.LocEntryKey switch {
                     "TO_UPGRADE" => "upgrade", "TO_TRANSFORM" => "transform", "TO_ENCHANT" => "enchant",
                     "TO_REMOVE" => "remove", "TO_DISCARD" => "discard", "TO_EXHAUST" => "exhaust",
@@ -466,16 +497,8 @@ internal static partial class GameStateService
             }).ToArray();
             AddPublicCommands(raw, player);
             raw["hand"] = pcs!.Hand.Cards.Select((c, i) => { text?.Read("h", i, c); return PublicCard(c, i, enemies); }).ToArray();
-            raw["enemies"] = enemies.Select((e, i) => new {
-                instance_id = $"enemy:{i}", id = e.ModelId.ToString(), hp = e.CurrentHp,
-                max_hp = e.MaxHp, block = e.Block, is_hittable = e.IsHittable,
-                powers = PublicPowers(e),
-                intents = (HidesIntent(e) || HidesIntent(player.Creature)
-                    ? new[] { new { type = "未知", damage = (int?)null, hits = (int?)null } }
-                    : BuildEnemyIntentPayloads(e).Select(intent => new {
-                    type = intent.intent_type, damage = intent.total_damage, hits = intent.hits,
-                }).ToArray()),
-            }).ToArray();
+            AddPublicEnemies();
+            frame.HandTargetOrder = pcs.Hand.Cards.Cast<object>().Concat(enemies).ToArray();
             frame.Identities.AddRange(pcs.Hand.Cards);
             frame.Identities.AddRange(enemies);
             for (var i = 0; i < pcs.Hand.Cards.Count; i++)
