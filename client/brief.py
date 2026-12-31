@@ -162,7 +162,40 @@ def shop_menus(frame):
     return buy if any(i is not None for i in buy.values()) else None
 
 
-def menu(frame, drinks=None, purchases=None):
+def panel_rows(frame, previous=None):
+    """Fold validated buttons like hand slots. Recompute every position, even on pending."""
+    index = step.panel_index(frame)
+    if not index:
+        return None
+    panels = frame["raw"]["combat_panels"]
+    old = {(p.get("id"), b.get("id")): b for p in (previous or {}).get("combat_panels") or []
+           for b in p.get("buttons") or []}
+    rows = []
+    for panel in panels:
+        names = [b["name"] for b in panel["buttons"]]
+        line = [panel["id"] if len(panels) > 1 else "面板"]
+        for gauge in panel["gauges"]:
+            cap = gauge.get("maximum")
+            name = gauge["name"]
+            line.append(name + ("=" if name[-1].isdigit() else "") + str(gauge["value"])
+                        + (f"/{cap}" if cap is not None else ""))
+        tips, off = [], []
+        for b in panel["buttons"]:
+            key = panel["id"], b["id"]
+            label = b["name"] if names.count(b["name"]) == 1 else b["id"] + "/" + b["name"]
+            if not b["ready"]:
+                off.append(label)
+                continue
+            line.append(label + slots([f"{i}{target(a)}" for i,a in index[key][1]]))
+            if b != old.get(key) and b["description"]:
+                tips.append(label + " " + g.plain_text(b["description"]))
+        if off:
+            line.append("不可用 " + "、".join(off))
+        rows.extend([" ".join(line), *tips])
+    return rows
+
+
+def menu(frame, drinks=None, purchases=None, panel_lines=None):
     """Fold play/selection options into the corresponding slots, preserving menu IDs."""
     raw = frame.get("raw") or {}
     hand, cards = raw.get("hand") or [], raw.get("cards") or []
@@ -174,6 +207,8 @@ def menu(frame, drinks=None, purchases=None):
         cmd = opt["command"]
         action, args = cmd["action"], cmd.get("args") or {}
         if purchases is not None and action in SHOP:
+            continue
+        if panel_lines and action == "panel_action":
             continue
         slot = args.get("card_index")
         if (action == "play_card" and frame["screen"] == "COMBAT" and
@@ -252,7 +287,7 @@ def buffs(unit, previous=None, dense=False):
         # Factor long repeated namespaces locally, keeping even duplicate effects in order.
         groups = []
         for v, token in zip(powers, tokens):
-            match = re.match(r"^([A-Z0-9_]{8,}?(?:_POWER_|-))(?=[A-Z])", token)
+            match = re.match(r"^([A-Z0-9_]{2,}?_POWER_|[A-Z0-9_]{8,}?-)(?=[A-Z])", token)
             prefix = match[1] if match and v.get("id") == "POWER." + g.label(v) else ""
             if prefix and groups and groups[-1][0] == prefix:
                 groups[-1][1].append(token[len(prefix):])
@@ -278,9 +313,13 @@ def card_items(cards, dense):
 
 
 def can_shorten(old, raw):
+    if raw.get("combat_panels") != old.get("combat_panels"):
+        return False
     for r in (old, raw):
         if (not chains.visible(r) or any(r.get(k) for k in
-                ("combat_panels", "commands", "commands_unavailable"))):
+                ("commands", "commands_unavailable"))):
+            return False
+        if any(p.get("unavailable") for p in r.get("combat_panels") or []):
             return False
     def units(r):
         return [(e.get("id"), e.get("name"), e.get("combat_index")) for e in r["enemies"]]
@@ -305,7 +344,7 @@ def short_card(card, label, aliases):
     return tag + ":" + label
 
 
-def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, refresh=False):
+def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, refresh=False, panel_lines=None):
     raw = view["frame"]["raw"]
     previous = previous or {}
     player, old = raw.get("player") or {}, previous.get("player") or {}
@@ -315,11 +354,11 @@ def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, re
     elif powers := buffs(player, old, dense):
         print(powers)
     if lean and not refresh and raw.get("fool") == previous.get("fool"):
-        g.resources(raw, brief=True, show_fool=False)
+        g.resources(raw, brief=True, show_fool=False, panel_lines=panel_lines)
     else:
         if lean and previous.get("fool") and not raw.get("fool"):
             print("箭与旋律面板消失")
-        g.resources(raw, brief=True)
+        g.resources(raw, brief=True, panel_lines=panel_lines)
     if raw.get("commands_unavailable"):
         print("命令堆暂不可读")
     commands = raw.get("commands") or []
@@ -349,8 +388,12 @@ def combat(view, plays, dense=False, previous=None, lean=False, aliases=None, re
     def choices(i):
         return slots(plays[i], i) if dense else "[" + (",".join(plays[i]) or "-") + "]"
     hand = raw.get("hand") or []
-    if any(c.get("costs_x") and plays[i] for i,c in enumerate(hand)) and not (lean and previous.get("hand") and any(c.get("costs_x") for c in previous["hand"])):
-        print("X末发，连发中写 ?e=正数")
+    if any(c.get("costs_x") and plays[i] for i,c in enumerate(hand)):
+        was_playable = any(c.get("costs_x") and c.get("can_play") for c in previous.get("hand") or [])
+        zero = (raw.get("context") or {}).get("energy") == 0
+        was_zero = (previous.get("context") or {}).get("energy") == 0
+        if not dense or not was_playable or zero != was_zero or refresh:
+            print("X末牌 ?e=正数，X=0单发")
     print(" ".join(f"{i}{short_card(hand[i],label,aliases)}{choices(i)}"
                    for i, label in enumerate(card_items(hand, dense))))
     for line in step.hand_effects(view, dense=dense):
@@ -557,7 +600,8 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
         if all(type(i) is int for i in indices) and len(set(indices)) == len(indices):
             drinks = {i: [] for i in indices}
     purchases = shop_menus(frame) if dense and screen == "SHOP" and "cards" in raw else None
-    plays, picks, others = menu(frame, drinks, purchases)
+    panel_lines = panel_rows(frame, previous) if dense and raw.get("combat_panels") else None
+    plays, picks, others = menu(frame, drinks, purchases, panel_lines)
     print(header(frame, short, drinks, dense, previous, lean, reuse_drinks))
     if screen == "REST_PICKER":
         for line in raw.get("prompt") or []:
@@ -566,7 +610,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
             if button["selected"] or button["disabled"]:
                 print("已选" if button["selected"] else "不可用", button["label"])
     if screen == "COMBAT":
-        combat(view, plays, dense, previous, lean, aliases, refresh)
+        combat(view, plays, dense, previous, lean, aliases, refresh, panel_lines)
     else:
         if line := g.fool_line(raw):
             print(line)
@@ -878,7 +922,11 @@ def inspect(view, query):
     elif op == "event":
         print(event_body(r) or "当前无事件正文")
     elif op == "resources":
-        print(compact({key: r[key] for key in chains.RESOURCES if key in r}))
+        resources = {key: r[key] for key in chains.RESOURCES if key in r}
+        if resources or not r.get("combat_panels"):
+            print(compact(resources))
+        if r.get("combat_panels"):
+            g.resources(r, explain_disabled=True)
     elif op == "power":
         for who, unit in enumerate([p, *(r.get("enemies") or [])], -1):
             for index, v in enumerate(unit.get("powers") or []):

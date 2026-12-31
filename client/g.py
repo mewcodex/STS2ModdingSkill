@@ -75,18 +75,25 @@ def fool_line(raw, compact=False):
             f"旋律 {state.get('melody_count', '?')}/3 {labels}")
 
 
-def resources(raw, brief=False, *, show_fool=True):
+def resources(raw, brief=False, *, show_fool=True, panel_lines=None, explain_disabled=False):
     if show_fool and (line := fool_line(raw, compact=brief)):
         print(line)
-    for panel in raw.get("combat_panels") or []:
+    if panel_lines:
+        print(*panel_lines, sep="\n")
+    panels = raw.get("combat_panels") or []
+    for panel in [] if panel_lines else panels:
         if panel.get("unavailable"):
             print(panel["id"], "面板暂不可读")
+        elif len(panels) > 1 or explain_disabled:
+            print("面板", panel["id"])
         for gauge in panel.get("gauges", []):
             maximum = gauge.get("maximum")
             print(gauge["name"], str(gauge["value"]) + (f"/{maximum}" if maximum is not None else ""))
         for button in panel.get("buttons", []):
-            print(button["id"], button["name"], "可用" if button["ready"] else "不可用",
-                  button["description"] if button["ready"] else "")
+            ready = button.get("ready")
+            state = "可用" if ready is True else "不可用" if ready is False else "状态未知"
+            print(button["id"], button["name"], state,
+                  plain_text(button.get("description") or "") if ready is True or explain_disabled else "")
     if (stars := (raw.get("context") or {}).get("stars")) is not None and (
             not brief or stars or (raw.get("player") or {}).get("id") == "CHARACTER.REGENT"
             or any(c.get("star_cost") or c.get("star_costs_x") for c in raw.get("hand") or [])):

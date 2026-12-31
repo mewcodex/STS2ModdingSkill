@@ -328,13 +328,33 @@ def identity(card):
             if k not in ("index", "can_play", "preview_stats", "preview_by_target", "cost")}
 
 
-def verify_cards(expected, actual, *, exact=False):
-    # Appended draws never acquire a selectable original slot. Across a picker
-    # even an extra candidate would invalidate the hand-to-picker mapping.
+def verify_cards(expected, actual, *, exact=False, positions=None):
+    # Across a picker even an extra candidate invalidates the hand mapping.
     require(len(actual) == len(expected) if exact else len(actual) >= len(expected), "手牌数量变化")
-    for i, (a, b) in enumerate(zip(expected, actual)):
+    for i, a in zip(positions if positions is not None else range(len(expected)), expected):
+        b = actual[i]
         require(a.get("id") and b.get("index", i) == i and identity(a) == identity(b)
                 and (not exact or a.get("cost") == b.get("cost")), "原手牌身份、顺序或候选变化")
+
+
+def align_hand(expected, slots, actual, source, control):
+    """Only a native proof may move an original slot past a newly inserted card."""
+    positions = list(range(len(expected)))
+    if source is not None and ("hand_step" in source or "hand_step" in control):
+        proof = control.get("hand_step")
+        require(isinstance(proof, dict) and source.get("combat") and source["combat"] == control.get("combat")
+                and type(proof.get("from_revision")) is int and proof["from_revision"] == source["revision"],
+                "未核实出牌前的战斗画面")
+        positions = proof.get("kept_slots")
+        require(isinstance(positions, list) and len(positions) == len(expected)
+                and all(type(i) is int and 0 <= i < len(actual) for i in positions)
+                and positions == sorted(set(positions)), "原牌或目标已变，无法核实留位")
+        require(all(c.get("id") and type(c.get("index")) is int and c["index"] == i
+                    for i, c in enumerate(actual)), "手牌槽位不明")
+    verify_cards(expected, actual, positions=positions)
+    kept = dict(zip(positions, slots))
+    return ([kept.get(i) for i in range(len(actual))],
+            [c for i, c in enumerate(actual) if i not in kept])
 
 
 def same_scene(old, new, last):
@@ -416,6 +436,9 @@ class Sequence:
                     and raw["player"]["hp"] >= origin["player"]["hp"], "选牌前后回合或血量变化")
             self.remaining = [card for i, card in enumerate(origin["hand"]) if i != played]
         self.plays = []
+        self.play_source = None
+        self.panels = raw.get("combat_panels")
+        self.panel_review = False
         self.picker = None
         self.group_attack = bool(origin and played is not None and len(origin["enemies"]) > 1
                                  and origin["hand"][played].get("target_type") == "AllEnemies")
@@ -496,12 +519,10 @@ class Sequence:
                     "选牌后格挡或星数变化")
             verify_cards(self.cards, r["hand"], exact=True)
         check_combat(self.before, r, guard)
-        verify_cards(self.cards, r["hand"])
-        extra = r["hand"][len(self.cards):]
+        self.slots, extra = align_hand(self.cards, self.slots, r["hand"], self.play_source, view["control"])
         require(not any(c.get("affliction") or c.get("id") in step.END_DAMAGE for c in extra),
                 "新手牌存在特殊效果")
         self.drawn |= bool(extra)
-        self.slots.extend([None] * len(extra))
         self.cards = list(r["hand"])
         now = {(f"fee{self.slots.index(int(k[3:]))}" if k.startswith("fee") else k): v
                for k, v in guard.items() if k not in ("cost", "loss")}
@@ -526,7 +547,8 @@ class Sequence:
                         and all(c.get("cost") == self.original[k].get("cost")
                                 for k, c in zip(self.slots, self.cards)), "余牌费用或药水变化")
                 forgo = (self.first, self.plays)
-            return ch.combat_token(view, None, now, forgo=forgo, known_loss=loss)
+            require(not self.panel_review, "有可用按钮、面板变化或状态不明，请复核后单发 end")
+            return ch.combat_token(view, None, now, forgo=forgo, known_loss=loss, inactive_panels=self.panels)
         if "dynamic" in args:
             pos, args = self.returned(r, args["dynamic"], guard)
         else:
@@ -560,6 +582,12 @@ class Sequence:
 
     def resolve(self, view, i):
         frame = view["frame"]
+        if i in self.moves or i in self.groups:
+            require(view["control"].get("combat") == self.first["control"].get("combat"), "战斗已变")
+        if self.names[-1] in END and (self.panels or frame["raw"].get("combat_panels")):
+            buttons = step.panel_index(frame)
+            self.panel_review |= (self.panels != frame["raw"].get("combat_panels")
+                                  or not buttons or any(opts for _, opts in buttons.values()))
         if i in self.groups:
             self.enter_picker(frame, i)
         if self.picker:
@@ -610,6 +638,7 @@ def run(api, obs, stamp, command, hide=False, anchor=None):
                 same_scene(previous, view["frame"]["raw"], seq.names[i-1])
             token = seq.resolve(view, i)
             option = step.resolve(obs, stamp, token)
+            seq.play_source = view["control"] if option["command"]["action"] == "play_card" else None
             boundary = getattr(api, "before_chain_step", None)
             if boundary is not None:
                 boundary(obs, option)

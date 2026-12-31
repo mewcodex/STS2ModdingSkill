@@ -35,6 +35,62 @@ def play(api, lean, *commands):
 
 
 class Continuations(unittest.TestCase):
+    def test_local_rejection_only_shortens_an_unchanged_ready_screen(self):
+        for lean in (False, True):
+            api = Script(*fight())
+            con, _ = play(api, lean)
+            text = capture(con.interact, "f 1 1")
+            self.assertIn("未提交", text)
+            self.assertIn("画面未变", text)
+            self.assertNotIn("挥砍", text)
+            self.assertEqual(api.calls, [])
+            capture(con.interact, "f 1 3")
+            self.assertEqual(len(api.calls), 2)
+
+        class Changed(Script):
+            reads = 0
+            def get(self, ready=True):
+                self.reads += 1
+                if self.reads == 3:
+                    raw(self.frames[0])["player"]["hp"] = 34
+                return super().get(ready)
+        api = Changed(*fight())
+        con, _ = play(api, True)
+        text = capture(con.interact, "f 1 1")
+        self.assertIn("挥砍", text)
+        self.assertNotIn("画面未变", text)
+        self.assertEqual(api.calls, [])
+
+        class Unclear(Script):
+            def apply(self, obs, option):
+                self.calls.append(option["command"])
+                raise ValueError("回执不明")
+            def get(self, ready=True):
+                return deepcopy(self.frames[0])
+        api = Unclear(*fight())
+        con, _ = play(api, True)
+        text = capture(con.interact, "f 1 3")
+        self.assertIn("勿重发", text)
+        self.assertIn("挥砍", text)
+        self.assertNotIn("画面未变", text)
+        self.assertEqual(len(api.calls), 1)
+
+    def test_equipment_and_help_are_strictly_read_only(self):
+        a, b, _ = fight()
+        raw(a)["player"].update(relics=[dict(id="RELIC.A", name="遗物甲")],
+                                potions=[dict(id="POTION.B", name="药乙", index=2)])
+        api = Script(a,b)
+        seen = []
+        api.get_for_read = lambda query: seen.append(query) or api.get()
+        con,_ = play(api,False)
+        text = capture(con.interact,"look relic r0 | potion 2 | help pick")
+        for s in ("遗物甲", "药乙", "stay"):
+            self.assertIn(s, text)
+        self.assertEqual(seen, ["look card r0 | card p2 | help pick"])
+        for cmd in ("potion p2", "relic 0", "relic p2", "potion 2 end", "e", "e!", "end!"):
+            capture(con.interact, cmd)
+        self.assertEqual(api.calls, [])
+
     def test_partial_combat_reminds_without_taking_an_action(self):
         for lean in (False, True):
             a, b, last = fight()

@@ -7,6 +7,21 @@ from test_quick import brief, capture, Fake, option, quick, state, step
 
 
 class DisplayEfficiency(unittest.TestCase):
+    def test_x_hint_refreshes_on_zero_and_never_hides_the_menu(self):
+        a = state()
+        hand = a["frame"]["raw"]["hand"]
+        hand[0].update(costs_x=True)
+        view = step.public_view(a)
+        old = copy.deepcopy(view["frame"]["raw"])
+        def display():
+            return capture(lambda: brief.overview(view,dense=True,previous=old))
+        s = display()
+        self.assertIn("@X[1]",s)
+        self.assertNotIn("X末牌", s)
+        view["frame"]["raw"]["context"]["energy"] = 0
+        self.assertIn("X=0单发",display())
+        self.assertIn("X末牌", capture(brief.overview,view))
+
     def test_potion_names_never_reuse_old_slot_numbers_or_targets(self):
         obs = state()
         frame = obs["frame"]
@@ -126,6 +141,15 @@ class DisplayEfficiency(unittest.TestCase):
         self.assertEqual(step.key(obs), stamp)
         for i in range(4):
             self.assertEqual(step.resolve(obs, stamp, f"card:{i}:甲"), obs["frame"]["options"][i])
+
+    def test_short_power_prefixes_keep_order_and_distinct_amounts(self):
+        unit = dict(powers=[dict(id="POWER.AB_POWER_FIRST_POWER", amount=2),
+                            dict(id="POWER.AB_POWER_SECOND_POWER", amount=4, visible_amount=0),
+                            dict(id="POWER.STRENGTH_POWER", amount=1),
+                            dict(id="POWER.AB_POWER_FIRST_POWER", amount=3)])
+        self.assertEqual(brief.buffs(unit,dense=True),
+                         "AB_POWER_[FIRST2 SECOND0 (amount=4)] 力1 AB_POWER_FIRST3")
+        self.assertIn("AB_POWER_FIRST2 AB_POWER_SECOND0",brief.buffs(unit))
 
     def test_pending_choice_not_automatically_confirmed(self):
         def pick(obs):

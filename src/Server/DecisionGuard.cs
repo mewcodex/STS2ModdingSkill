@@ -58,7 +58,7 @@ internal sealed class DecisionGuard
 
     public bool Armed(long now) => _remaining > 0 && now <= _armedUntil;
 
-    public void Begin(string session, long revision, string requestId, long now)
+    public long Begin(string session, long revision, string requestId, long now)
     {
         if (Busy) throw new OperationGateException("action_in_flight");
         if (string.IsNullOrWhiteSpace(requestId) || requestId.Length > 128)
@@ -74,6 +74,7 @@ internal sealed class DecisionGuard
         Busy = true;
         Ready = false;
         Revision++; // One snapshot can never be used twice, even for identical-looking actions.
+        return revision; // Bind evidence to the accepted screen, never the incremented revision.
     }
 
     public void Finish(bool succeeded)

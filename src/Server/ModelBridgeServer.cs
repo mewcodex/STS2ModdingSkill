@@ -19,19 +19,7 @@ internal sealed class ModelBridgeServer : IDisposable
     private readonly SemaphoreSlim _requests = new(8);
     private string? _discovery;
     private BridgeFrame? _lastFrame;
-    // Short-lived control proof for a single selection. Never export object handles.
-    private (long Revision, string Combat, object[] Order)? _selection;
-    private long? RetainedFrom(BridgeFrame frame)
-    {
-        if (_selection is not { } before) return null;
-        if (before.Combat != _guard.Combat)
-        {
-            _selection = null;
-            return null;
-        }
-        if (frame.screen != "COMBAT" || frame.HandTargetOrder is not { } after) return null;
-        return before.Order.SequenceEqual(after, ReferenceEqualityComparer.Instance) ? before.Revision : null;
-    }
+    private HandContinuity? _hand;
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = false };
 
     public void Start()
@@ -82,12 +70,15 @@ internal sealed class ModelBridgeServer : IDisposable
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(encoded)));
         _guard.Observe(frame.RunIdentity, frame.CombatIdentity, fingerprint, frame.options.Count > 0, Environment.TickCount64);
         var timing = _guard.Timing(Environment.TickCount64);
+        if (_hand?.Combat != _guard.Combat) _hand = null;
+        var after = _guard.Ready && frame.screen == "COMBAT" ? frame.HandTargetOrder : null;
         return new {
             protocol = Protocol,
             control = new {
                 session = _guard.Session, combat = _guard.Combat, revision = _guard.Revision,
                 counter_flashing = frame.CounterFlashing,
-                retained_from = RetainedFrom(frame),
+                retained_from = after == null ? null : _hand?.RetainedFrom(after),
+                hand_step = after == null ? null : _hand?.PlayStep(after),
                 ready = _guard.Ready, busy = _guard.Busy, armed = _guard.Armed(Environment.TickCount64),
                 can_execute = _guard.Ready && _guard.Armed(Environment.TickCount64) && timing.remaining_wait_ms == 0,
             },
@@ -140,13 +131,18 @@ internal sealed class ModelBridgeServer : IDisposable
                     var frame = _lastFrame!;
                     var option = frame.options.SingleOrDefault(o => o.id == body.option_id)
                         ?? throw new ApiException(409, "illegal_option", "Option not present in the current decision.");
-                    _guard.Begin(body.session, body.revision, body.request_id, Environment.TickCount64);
-                    _selection = frame.screen == "CARD_SELECTION" && frame.HandTargetOrder is { } order
-                        && option.Native.action == "select_deck_card" ? (_guard.Revision, _guard.Combat, order) : null;
+                    long source = _guard.Begin(body.session, body.revision, body.request_id, Environment.TickCount64);
                     Interlocked.Exchange(ref actionAdmitted, 1);
                     var succeeded = false;
                     try
                     {
+                        _hand = (frame.screen, frame.HandTargetOrder, option.Native.action) switch
+                        {
+                            ("CARD_SELECTION", { } order, "select_deck_card") => new(source, _guard.Combat, order, null),
+                            ("COMBAT", { } order, "play_card") when option.Native.card_index is int slot
+                                => new(source, _guard.Combat, order, slot),
+                            _ => null,
+                        };
                         var result = await GameActionService.ExecuteAsync(option.Native);
                         succeeded = result.status is "completed" or "pending";
                         if (succeeded && option.Native.action == "close_shop_inventory")
@@ -154,7 +150,11 @@ internal sealed class ModelBridgeServer : IDisposable
                         // Do NOT return the upstream response's raw state or agent_view.
                         return (object)new { status = result.status, request_id = body.request_id, executed = succeeded };
                     }
-                    finally { _guard.Finish(succeeded); }
+                    finally
+                    {
+                        if (!succeeded) _hand = null;
+                        _guard.Finish(succeeded);
+                    }
                 }).WaitAsync(TimeSpan.FromSeconds(25));
             }
             else throw new ApiException(404, "not_found", "Endpoint not supported.");

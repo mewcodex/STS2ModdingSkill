@@ -35,7 +35,7 @@ internal sealed class BridgeFrame
     public Dictionary<string, object?>? raw { get; set; }
     public List<BridgeOption> options { get; } = new();
     // Identity guards are trusted control metadata, NEVER actor features.
-    [JsonIgnore] public object[]? HandTargetOrder { get; set; }
+    [JsonIgnore] public Sts2ModelPlayer.HandOrder? HandTargetOrder { get; set; }
     [JsonIgnore] public object? RunIdentity { get; set; }
     [JsonIgnore] public object? CombatIdentity { get; set; }
     [JsonIgnore] public bool CounterFlashing { get; set; }
@@ -439,7 +439,7 @@ internal static partial class GameStateService
                     for (var i = 0; i < enemies.Count; i++) text.ReadPowers(enemies[i], i);
                 if (!string.IsNullOrWhiteSpace(selected.prompt)) raw["picker_prompt"] = selected.prompt;
                 if (wholeHand && minimum == 1 && maximum == 1 && selectedCount == 0)
-                    frame.HandTargetOrder = pcs!.Hand.Cards.Cast<object>().Concat(enemies).ToArray();
+                    frame.HandTargetOrder = new(pcs!.Hand.Cards.Cast<object>().ToArray(), enemies.Cast<object>().ToArray());
             }
             raw["selection_context"] = new {
                 complete_hand = wholeHand,
@@ -498,7 +498,7 @@ internal static partial class GameStateService
             AddPublicCommands(raw, player);
             raw["hand"] = pcs!.Hand.Cards.Select((c, i) => { text?.Read("h", i, c); return PublicCard(c, i, enemies); }).ToArray();
             AddPublicEnemies();
-            frame.HandTargetOrder = pcs.Hand.Cards.Cast<object>().Concat(enemies).ToArray();
+            frame.HandTargetOrder = new(pcs.Hand.Cards.Cast<object>().ToArray(), enemies.Cast<object>().ToArray());
             frame.Identities.AddRange(pcs.Hand.Cards);
             frame.Identities.AddRange(enemies);
             for (var i = 0; i < pcs.Hand.Cards.Count; i++)

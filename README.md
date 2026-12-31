@@ -11,7 +11,7 @@
 
 两种桥接均适配 Windows 版 **v0.115.0**。单人和联机的客户端、模组与启动方式各自独立，切勿混装。
 
-**单人桥接 0.2.36** 补充战斗选牌时的公开战况，支持整手留位核验。普通和轻量共用 `help pick`、`help f` 和[多局监控](STS2-ActRelay/README.md#多局监控)。更新时一起替换 `mods/Sts2ModelPlayer/`、`client/` 和 `STS2-ActRelay/`，保留已有对局的独立副本。
+**单人桥接 0.2.37** 修复战斗选牌后 `stay` 的版本核验。新牌插入手牌时，`f` 可在核实原牌和目标后续打。面板逐屏显示资源、菜单号和目标，`brief` 展开。普通和轻量共用 `help pick`、`help f` 和[多局监控](STS2-ActRelay/README.md#多局监控)。更新时一起替换 `mods/Sts2ModelPlayer/`、`client/` 和 `STS2-ActRelay/`，保留已有对局的独立副本。
 
 单人可选用 `quick.py --loop --lean` 精简显示。长局可以让主对话直接[分段交接](STS2-ActRelay/README.md#选择入口)，也可以在允许嵌套派发时使用 [Director 两级调度](STS2-ActRelay/README.md#director-两级调度)。主对话持有启动器，Director 串行换人并核验原生战绩，Player 手选本段。全程只有一名操作者。
 

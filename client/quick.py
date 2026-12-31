@@ -46,7 +46,7 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 读 --reward-text 普通卡奖直接列牌文，最多五张。复杂选择仍看菜单并用 card c0 c1 查。"""
 HELP_TOPICS = {
     "": "按菜单号或 end。f 1 3 e 连打，f c2 单选，card c2 查牌。look card h0 | piles 合查。brief 展开，map 路线，known 牌文。help f / pick / reward / all",
-    "f": "f 1 3 e 用首屏菜单。f 1 3?e=2,b=8 核对费用和盾。X 费最后出，中途写 ?e=预计正能量。f 1 e! 仅放弃已知余牌与费用，抽牌、用药、选牌后不用。f p6 1 先用药。中断看已提交数，勿重发。",
+    "f": "f 1 3 e 用首屏菜单，插牌后核实原牌再续打。f 1 3?e=2,b=8 核对费用和盾。X 作末牌，前有动作写 ?e=正数，X=0 单发。f 1 e! 仅放弃已知余牌与费用，抽牌、用药、选牌后不用。f p6 1 先用药。面板按钮单发，resources 查说明。中断看已提交数，勿重发。",
     "pick": "f c2 单选，裸 c2 查牌。f 1 k2 3 选走原槽2。f c2 h0@1 选走后打候选0。全手单选留位 f c2 stay2@0 或 f c2 stay0。明确新增一个关键词用 f c2+关键词ID stay2@0。牌组或弃牌入手用 f c2 picked@0。多选 f c2 c4 ok，自动提交省略 ok。",
     "reward": "f 1 g card 击杀后领金开卡奖。f g potion relic card 按存在的项目领取。卡奖或火堆升级 f c2 next，可接 map:3:4:RestSite smith。其他弹窗单发。商店离开用 f leave next。事件选项单发。",
 }
@@ -100,6 +100,15 @@ def expected(before, after, args):
 def settled_stop(status):
     """Only shorten stops after a completed action with a fresh, ready combat screen."""
     return re.fullmatch(r"(已提交\d+/\d+) 战斗结算变化(?: · (.+))?", status or "")
+
+
+def read_alias(query):
+    """A read-only equipment shorthand. Never translate a number into an action."""
+    words = query.split()
+    prefix = {"relic": "r", "potion": "p"}.get(words[0]) if words else None
+    if prefix and len(words) > 1 and all(re.fullmatch(prefix + r"?[0-9]{1,6}", w) for w in words[1:]):
+        return "card " + " ".join(prefix + w.removeprefix(prefix) for w in words[1:])
+    return query
 
 
 def ready_picker(previous, room, raw, status):
@@ -343,8 +352,12 @@ class LastAction:
         if self.last is None:
             return
         before, cmd = self.last
-        if (before["frame"]["screen"] != "COMBAT" or cmd["action"] not in ("play_card", "use_potion")
+        if (before["frame"]["screen"] != "COMBAT" or cmd["action"] not in ("play_card", "use_potion", "panel_action")
                 or not chains.advanced(before, after)):
+            return
+        if before["control"].get("combat") != after["control"].get("combat"):
+            return
+        if cmd["action"] == "panel_action" and not (before["control"].get("combat") and step.panel_index(before["frame"])):
             return
         origin = step.public_view(before)["frame"]["raw"]
         if chains.visible(origin):
@@ -372,6 +385,11 @@ class Console:
     def inspect(self, view, query):
         if query == "known":
             return self.notes.show(view)
+        if query == "help" or query.startswith("help "):
+            return help_topic(query[4:].strip())
+        if query in ("e", "e!", "end!"):
+            print("未提交 · 单发结束用 end，e 和 e! 只写在战斗链末尾")
+            return
         brief.inspect(view, query)
         if not self.hide:
             self.notes.remember(view, query)
@@ -393,6 +411,9 @@ class Console:
             command = "look brief | " + command[9:]
         if explicit is None and re.fullmatch(r"c[0-9]{1,6}", command):
             command = "card " + command  # lookup, never a selection
+        if explicit is None and command.startswith(("relic ", "potion ", "look ")):
+            command = ("look " + " | ".join(read_alias(q.strip()) for q in command[5:].split("|"))
+                       if command.startswith("look ") else read_alias(command))
         follow = []
         head, sep, tail = command.partition(" >> ")
         # A literal separator in a card name wins. No suffix is ever sent as an action.
@@ -428,6 +449,7 @@ class Console:
         prior = self.previous
         self.previous = None
         status = None
+        compact_result = False
         action = (command.isdecimal() or command == "end" or
                   command.startswith(CHAIN_PREFIXES + ("card:", "play:")))
         if action:
@@ -444,6 +466,11 @@ class Console:
                     source = self.pick_source if self.pick_source and self.pick_source[0] == stamp else None
                     obs, status = submit(trace, obs, seen, command, self.hide,
                                          anchor=source[1] if source else None)
+                    # Format only. Preserve pending/partial receipts and all current choices.
+                    compact_result = (not self.hide and trace.last and chains.advanced(trace.last[0], obs)
+                                      and ((status == "pending" and trace.last[1]["action"] == "panel_action"
+                                            and step.panel_index(obs["frame"]) is not None)
+                                           or re.match(r"已提交[1-9]\d*/\d+ 停在 ", status or "")))
                     self.pick_source = None
                     if not self.hide and (word := trace.selection_change(obs)) and word not in self.seen_keywords:
                         self.seen_keywords.add(word)
@@ -455,9 +482,17 @@ class Console:
                 except (OSError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
                     if not command.startswith(CHAIN_PREFIXES) or explicit is not None:
                         raise
-                    print(type(exc).__name__, str(exc)[:160])
                     # Never retry, even if the last action timed out after submission.
                     obs = self.api.get(ready=True)
+                    ctrl = obs["control"]
+                    if (trace.last is None and isinstance(exc, ValueError) and chains.normal(obs)
+                            and not ctrl.get("busy") and not ctrl.get("counter_flashing")
+                            and not (obs.get("operation_timing") or {}).get("in_flight")
+                            and ctrl.get("combat") == view["control"].get("combat") and step.key(obs) == seen):
+                        self.stamp, self.previous = seen, prior
+                        print("未提交 ·", str(exc)[:160], "画面未变，brief 展开")
+                        return
+                    print(type(exc).__name__, str(exc)[:160])
                     status = "已重新观察"
                 if stop := settled_stop(status):
                     print(stop[1], stop[2] or "结算变化", "勿重发")
@@ -507,7 +542,10 @@ class Console:
                 p.get("max_hp"), p.get("gold"), view["control"].get("combat"), boss)
         ready = view["control"]["ready"] and frame.get("reason") in (None, "decision_available")
         dense = (ready and action and explicit is None
+                 and (not raw.get("combat_panels") or step.panel_index(frame) is not None)
                  and (status == "completed" or bool(settled_stop(status))
+                      or (compact_result and self.room == room and view["control"].get("combat")
+                          and frame["screen"] == "COMBAT" and chains.visible(raw))
                       or ready_picker(self.room, room, raw, status)))
         same_act = (self.room and room[0] == self.room[0] and room[2] == self.room[2]
                     and boss == self.room[-1])

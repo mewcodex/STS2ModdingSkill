@@ -1,6 +1,6 @@
 # 单人接力与 Director 调度
 
-一局游戏始终只有一名 Player 操作。切换 Player 时，游戏停在同一张地图，接手者核对现场后继续。换人不读档。新局请使用本分支完整的 `client/`、`STS2-ActRelay/` 和 Sts2ModelPlayer **0.2.36**。只想缩短读屏时，直接用 `quick.py --loop --lean`。
+一局游戏始终只有一名 Player 操作。切换 Player 时，游戏停在同一张地图，接手者核对现场后继续。换人不读档。新局请使用本分支完整的 `client/`、`STS2-ActRelay/` 和 Sts2ModelPlayer **0.2.37**。只想缩短读屏时，直接用 `quick.py --loop --lean`。
 
 ## 选择入口
 

@@ -761,8 +761,6 @@ def combat_plan(obs, stamp, tokens):
 def forgo_known(first, view, plays):
     """The player explicitly declined the original options. Never decline a new one."""
     raw = view["frame"]["raw"]
-    require(not any(raw.get(k) for k in ("combat_panels", "commands", "commands_unavailable")),
-            "存在额外面板或行动")
     slots = list(range(len(first["frame"]["raw"]["hand"])))
     for move, _ in plays:
         slots.pop(move["card_index"])
@@ -783,20 +781,24 @@ def forgo_known(first, view, plays):
             "回合末效果需复核")
 
 
-def combat_token(view, args, guard, *, forgo=None, known_loss=0):
+def combat_token(view, args, guard, *, forgo=None, known_loss=0, inactive_panels=None):
     f = view["frame"]
     r = f["raw"]
     require(f["screen"] == "COMBAT" and visible(r), "画面变化或意图不明")
     matches(r, guard)
     if args is not None:
         return one(f, "play_card", **args)
+    if r.get("combat_panels") or inactive_panels:
+        require(inactive_panels and r.get("combat_panels") == inactive_panels
+                and (buttons := step.panel_index(f)) and not any(opts for _,opts in buttons.values()),
+                "存在额外面板或行动，请复核后单发 end")
+    require(not (r.get("commands") or r.get("commands_unavailable")), "存在额外面板或行动")
     if forgo is not None:
         first, plays = forgo
         forgo_known(first, view, plays)
     else:
         require(
             r["context"]["energy"] == 0
-            and not (r.get("combat_panels") or r.get("commands") or r.get("commands_unavailable"))
             and all(o["command"]["action"] in ("end_turn", "use_potion", "discard_potion") for o in f["options"]),
             "有费用或其他动作，请复核后单发 end。下次已决定放弃原有余牌和费用可在出牌链末用 e!",
         )

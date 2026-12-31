@@ -140,6 +140,57 @@ def boss_line(view):
 END_DAMAGE = {"CARD.WITHER":"凋萎", "CARD.INFECTION":"感染", "CARD.BURN":"灼伤"}
 
 
+def panel_index(frame):
+    """Match every registered button to this screen's exact menu and targets, or fail closed."""
+    raw = frame.get("raw") or {}
+    panels = raw.get("combat_panels")
+    if frame["screen"] != "COMBAT" or not isinstance(panels, list) or not panels:
+        return None
+    seen, index = set(), {}
+    for panel in panels:
+        if (not isinstance(panel, dict) or set(panel) != {"id", "buttons", "gauges"}
+                or not isinstance(panel["id"], str) or not panel["id"] or panel["id"] in seen
+                or not isinstance(panel["buttons"], list) or not panel["buttons"]
+                or not isinstance(panel["gauges"], list)):
+            return None
+        seen.add(panel["id"])
+        ids = set()
+        for obj in panel["gauges"] + panel["buttons"]:
+            if (not isinstance(obj, dict) or not isinstance(obj.get("id"), str) or not obj["id"]
+                    or obj["id"] in ids or not isinstance(obj.get("name"), str) or not obj["name"]):
+                return None
+            ids.add(obj["id"])
+        for gauge in panel["gauges"]:
+            if (set(gauge) - {"id","name","value","maximum"} or type(gauge.get("value")) is not int
+                    or gauge.get("maximum") is not None and type(gauge["maximum"]) is not int):
+                return None
+        for b in panel["buttons"]:
+            if (set(b) != {"id","name","description","ready","targeted"}
+                    or type(b["ready"]) is not bool or type(b["targeted"]) is not bool
+                    or not isinstance(b["description"], str)):
+                return None
+            index[panel["id"], b["id"]] = (b, [])
+    for i, opt in enumerate(frame["options"]):
+        cmd = opt["command"]
+        if cmd["action"] != "panel_action":
+            continue
+        a = cmd.get("args") or {}
+        if (not isinstance(a.get("panel"), str) or not isinstance(a.get("button"), str)
+                or (a["panel"], a["button"]) not in index):
+            return None
+        b, choices = index[a["panel"], a["button"]]
+        if not b["ready"] or set(a) != ({"panel","button","target_index"} if b["targeted"] else {"panel","button"}):
+            return None
+        if b["targeted"] and (type(a["target_index"]) is not int
+                              or not -1 <= a["target_index"] < len(raw.get("enemies") or [])):
+            return None
+        choices.append((i, a))
+    if any(b["ready"] != bool(choices) or len({a.get("target_index") for _,a in choices}) != len(choices)
+           for b, choices in index.values()):
+        return None
+    return index
+
+
 def combat_checks(view, *, dense=False, checked_damage=False):
     """Display public counters and legal hand slots. Never decide or send a move."""
     frame = view["frame"]
@@ -212,7 +263,7 @@ def combat_checks(view, *, dense=False, checked_damage=False):
                 args = cmd.get("args") or {}
                 buttons.add(f"{args.get('panel')}/{args.get('button')}")
         if buttons:
-            yield "能量为 0，仍有面板动作 · " + "、".join(sorted(buttons))
+            yield ("E0仍有面板动作" if dense else "能量为 0，仍有面板动作 · " + "、".join(sorted(buttons)))
         if slots:
             yield (f"E0仍能出 h{slot_ranges(sorted(slots))}，查代价" if dense
                    else f"能量为 0，仍可出 hand{sorted(slots)} · 核对代价再决定是否停手")
