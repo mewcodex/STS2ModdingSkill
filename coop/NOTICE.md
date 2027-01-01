@@ -32,3 +32,7 @@ client/ and tests/. No base game DLL or other mod is distributed.
 Co-op edition 0.4.1 adds native lobby navigation, compact observations,
 turn-bound card queues and optional consent for incoming QuickSL prompts.
 QuickSL is optional and is not included in this package.
+
+Co-op edition 0.5.0 adds a persistent console, guarded manual sequences with
+visible-hand receipts, and optional local handoff at the next act entrance.
+The controller and native checks are in client/, src/ and tests/.

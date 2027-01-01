@@ -10,6 +10,20 @@ static void Check(bool ok, string what)
     Console.WriteLine($"PASS {what}");
 }
 
+var pair = new object[] { new string('a',1), new string('a',1) };
+var enemyRefs = new object[] { new(), new() };
+var testCombat = new object();
+var receipt = new HandReceipt("ok", testCombat, pair, enemyRefs, 0, 100);
+Check(receipt.Resolve(testCombat, [new object(),pair[1]], enemyRefs, 105)?.slots is [-1,1],
+    "original hand follows insertion even with equal names");
+Check(receipt.Resolve(testCombat, [pair[0]], enemyRefs, 106) == null &&
+    receipt.Resolve(testCombat, [new string('a',1)], enemyRefs, 107) == null &&
+    receipt.Resolve(testCombat, [pair[1],pair[1]], enemyRefs, 108) == null,
+    "return, replacement or ambiguous card stops flow");
+Check(receipt.Resolve(testCombat, [pair[1]], [enemyRefs[1],enemyRefs[0]], 110) == null &&
+    receipt.Resolve(new object(), [pair[1]], enemyRefs, 111) == null &&
+    receipt.Resolve(testCombat, [pair[1]], enemyRefs, 30101) == null,
+    "reordered enemies, different fight or expired receipt");
 var gate = new DecisionGuard();
 var run = new object();
 var combat = new object();

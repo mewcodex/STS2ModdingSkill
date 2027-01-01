@@ -13,7 +13,7 @@ description: 实际游玩《杀戮尖塔 2》Slay the Spire 2，支持单人开�
 
 ## 选择入口
 
-联机只走[联机游玩](references/coop.md)和 `coop/client/coop.py`，按房间实际难度和队伍约定操作本机席位，跳过单人流程。
+联机只走[联机游玩](references/coop.md)和 `coop/client/coop.py`，按房间实际难度和队伍约定操作本机席位，跳过单人流程。优先常驻一位 Player。只有预计上下文不足且获准时才在第二、三幕未投票的入口交接。
 
 单人先看[短速查](references/turn.md)。在技能目录用 `python -X utf8 -B scripts/section.py general` 列标题，追加一个或多个标题只取对应章节。开局看 runtime 的「启动」，复玩核对特殊操作，续局查「续局先查保存位置」。战斗、路线、模组、评分与回放按当前问题查对应章节。同版本同机制已有结论直接沿用。
 

@@ -26,7 +26,7 @@
 
 **可复制的任务示例**
 
-> 开一局标准单人 A10 少 SL，使用轻量 Director 模式。允许你派一名 Director，由它逐段派 Player。全部用 fork_turns="none"。Director 用 low，先派一个 low 测试 Player，只回 PROBE_OK。正式 Player 用 high。启用奖励牌文，允许留任和原房间重打，核验战绩后关闭本局。仅在阻塞和结算时上报。
+> 开一局标准单人 A10 少 SL，使用轻量 Director 模式。允许你派一名 Director，由它逐段派 Player。全部用 fork_turns="none"。Director 用 low，正式 Player 用 high。已验证嵌套派发时跳过通信测试。启用奖励牌文，允许留任和原房间重打，核验战绩后关闭本局。仅在阻塞和结算时上报。
 
 主对话实际启动时按授权决定是否加 `-AllowTacticalReload`。给 Director 的指令带上工具和 client 路径、已就绪的角色和种子、`--act 1 --director lean --reward-text`、读档和留任规则、是否做通信测试、模型与推理强度以及关闭权限。指定模型时逐级显式传入。测试 Player 不接触游戏，不占用正式段号。没有授权测试时直接派第一位正式 Player。
 

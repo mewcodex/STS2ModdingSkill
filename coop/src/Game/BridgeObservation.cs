@@ -37,6 +37,9 @@ internal sealed class BridgeFrame
     [JsonIgnore] public object? CombatIdentity { get; set; }
     [JsonIgnore] public List<object> Identities { get; } = new();
 
+    [JsonIgnore] public object[]? LocalHand { get; set; }
+    [JsonIgnore] public object[]? LivingTargets { get; set; }
+
     public void Add(string semantic, string native, object? args = null,
         int? option = null, int? card = null, int? target = null)
     {
@@ -322,6 +325,8 @@ internal static partial class GameStateService
                     type = intent.intent_type, damage = intent.total_damage, hits = intent.hits,
                 }).ToArray()),
             }).ToArray();
+            frame.LocalHand = pcs.Hand.Cards.Cast<object>().ToArray();
+            frame.LivingTargets = enemies.Cast<object>().ToArray();
             frame.Identities.AddRange(pcs.Hand.Cards);
             frame.Identities.AddRange(enemies);
             for (var i = 0; i < pcs.Hand.Cards.Count; i++)

@@ -20,6 +20,7 @@ internal sealed class ModelBridgeServer : IDisposable
     private string? _discovery;
     private BridgeFrame? _lastFrame;
     private NativeSequence? _offer;
+    private HandReceipt? _receipt;
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = false };
 
     public void Start()
@@ -64,6 +65,9 @@ internal sealed class ModelBridgeServer : IDisposable
     {
         var frame = GameStateService.BuildBridgeFrame();
         _lastFrame = frame;
+        var retained = _receipt?.Resolve(frame.CombatIdentity, frame.LocalHand,
+            frame.LivingTargets, Environment.TickCount64);
+        if (retained == null && frame.reason != "waiting_for_action_queue") _receipt = null;
         // Include public object identities in the *internal* guard hash, not the actor payload.
         var encoded = JsonSerializer.Serialize(frame, Json) + string.Join(",", frame.Identities.Select(RuntimeHelpers.GetHashCode));
         var fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(encoded)));
@@ -77,6 +81,7 @@ internal sealed class ModelBridgeServer : IDisposable
                 session = _guard.Session, combat = _guard.Combat, revision = _guard.Revision,
                 quicksl_auto = QuickSlConsent.Enabled,
                 sequence = sequence ? _offer?.Id : null,
+                guarded_flow = true, retained,
                 ready = _guard.Ready, busy = _guard.Busy, armed = _guard.Armed(Environment.TickCount64),
                 can_execute = _guard.Ready && _guard.Armed(Environment.TickCount64) && timing.remaining_wait_ms == 0,
             },
@@ -109,11 +114,12 @@ internal sealed class ModelBridgeServer : IDisposable
                 var deadline = Environment.TickCount64 + 5000;
                 response = await GameThread.InvokeAsync(async () => {
                     if (Environment.TickCount64 > deadline) throw new ApiException(408, "expired_request", "Request expired before game-thread dispatch.");
-                    if (path == "/disarm") { _offer = null; _guard.Disarm(); QuickSlConsent.Disable(); return (object)new { status = "disarmed" }; }
+                    if (path == "/disarm") { _offer = null; _receipt = null; _guard.Disarm(); QuickSlConsent.Disable(); return (object)new { status = "disarmed" }; }
                     if (path == "/sequence")
                     {
                         if (_offer == null || body.offer != _offer.Id || body.plays == null)
                             throw new InvalidOperationException("unknown_or_consumed_offer");
+                        _receipt = null;
                         var active = _offer;
                         _offer = null;
                         active.Validate(body.plays, body.spend_tag);
@@ -165,6 +171,7 @@ internal sealed class ModelBridgeServer : IDisposable
                     if (option.spends_tag_team && !body.spend_tag)
                         throw new ApiException(409, "tag_team_reserved", "Explicit confirmation required for this attack.");
                     _guard.Begin(body.session, body.revision, body.request_id, Environment.TickCount64);
+                    _receipt = null;
                     _offer = null;
                     Interlocked.Exchange(ref actionAdmitted, 1);
                     var succeeded = false;
@@ -178,6 +185,11 @@ internal sealed class ModelBridgeServer : IDisposable
                         }
                         var result = await GameActionService.ExecuteAsync(option.Native);
                         succeeded = result.status is "completed" or "pending";
+                        if (result.status == "completed" && option.Native.action == "play_card" &&
+                            option.Native.card_index is int index && frame.CombatIdentity != null &&
+                            frame.LocalHand != null && frame.LivingTargets != null)
+                            _receipt = new HandReceipt(body.request_id, frame.CombatIdentity,
+                                frame.LocalHand, frame.LivingTargets, index, Environment.TickCount64);
                         if (succeeded && option.Native.action == "close_shop_inventory")
                             GameStateService.BridgeShopExitRoom = MegaCrit.Sts2.Core.Runs.RunManager.Instance.DebugOnlyGetState()?.CurrentRoom;
                         // Do NOT return the upstream response's raw state or agent_view.

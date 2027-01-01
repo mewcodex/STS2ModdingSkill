@@ -16,7 +16,7 @@ try {
         Invoke-CoopBuild 'tests/NativeProbe.csproj'
         dotnet (Join-Path $PSScriptRoot 'tests/bin/Release/net9.0/NativeProbe.dll') $game
         if ($LASTEXITCODE -ne 0) { throw 'Native probe failed' }
-        python -B (Join-Path $PSScriptRoot 'tests/test_coop.py')
+        python -B -X utf8 -m unittest discover -s (Join-Path $PSScriptRoot 'tests') -p 'test_*.py'
         if ($LASTEXITCODE -ne 0) { throw 'Client tests failed' }
     }
     $dest = Join-Path $PSScriptRoot 'mods/Sts2CoopPlayer'

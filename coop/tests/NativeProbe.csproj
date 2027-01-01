@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../src/Server/HandReceipt.cs" Link="HandReceipt.cs" />
     <Compile Include="../src/Server/DecisionGuard.cs" Link="DecisionGuard.cs" />
     <Compile Include="../src/Server/OperationGate.cs" Link="OperationGate.cs" />
     <Compile Include="../src/Server/SequenceRules.cs" Link="SequenceRules.cs" />

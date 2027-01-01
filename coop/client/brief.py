@@ -1,6 +1,9 @@
 """Compact local decision text. Full data remains available via show."""
 from collections import Counter
 import json
+import re
+
+from team import cooperation
 
 
 def name(x):
@@ -45,13 +48,77 @@ def label(option):
     return (option["id"] + " " + cmd["action"] + " " + args).rstrip()
 
 
-def render(obs):
+def card_text(c):
+    text = c.get("description") or ""
+    for key, value in (c.get("stats") or {}).items():
+        text = re.sub(r"\{" + re.escape(key) + r"(?::diff\(\))?\}", str(value), text, flags=re.I)
+    return " ".join(text.split())
+
+
+def explain(raw, ref):
+    """Only inspect the menu on which the user is deciding. Never renew its offer."""
+    m = re.fullmatch(r"(?:(h|c|p|r)|@([0-9]+):)([0-9]+)", ref)
+    if not m:
+        raise ValueError("card h0 c1 @0:2 p0 r1")
+    kind, seat, idx = m[1], m[2], int(m[3])
+    if seat is not None:
+        items = next((a.get("hand") for a in raw.get("team", []) if a["slot"] == int(seat)), None)
+    elif kind in ("h", "c"):
+        items = raw.get("hand" if kind == "h" else "cards")
+    else:
+        items = (raw.get("player") or {}).get("potions" if kind == "p" else "relics")
+    card = next((c for i, c in enumerate(items or []) if c.get("index", i) == idx), None)
+    if card is None:
+        raise ValueError("not_visible " + ref)
+    details = {k: v for k, v in card.items() if k not in ("index", "name", "description") and v is not None}
+    return f"{ref} {name(card)} {card_text(card)} " + json.dumps(details, separators=(",", ":"), ensure_ascii=False)
+
+
+def map_text(raw):
+    rows = (raw.get("map") or {}).get("rows") or []
+    if not rows:
+        return "当前没有地图连线"
+    lines = ["行,列 地点 > 行,列  @当前 *标记"]
+    for row in rows:
+        cells = []
+        for node in row:
+            children = node.get("children")
+            ends = " ".join(f"{v.get('row','?')},{v.get('col','?')}" for v in children) if isinstance(children, list) else "?"
+            marks = ("@" if node.get("current") else "") + ("*" if node.get("marked") else "")
+            cells.append(f"{node['row']},{node['col']}{marks} {node['type']}>{ends}")
+        lines.append(" | ".join(cells))
+    return "\n".join(lines)
+
+
+def windows(raw):
+    cues = cooperation(raw)
+    for window in cues["windows"]:
+        parts = []
+        for c in window["consider_waiting_for"]:
+            parts.append(f"友{c['slot']}:{c['card']}" + ("易伤" if c["vulnerable"] else c["id"]))
+        if window["my_setup_before_ally_attacks"]:
+            parts.append("我可铺" + ",".join(map(str, window["my_setup_before_ally_attacks"])))
+        if window["artifact"]:
+            parts.append("人工" + str(window["artifact"]))
+        yield f"敌{window['enemy']} 可配合 " + " ".join(parts)
+    for mark in cues["enemy_marks"]:
+        if mark["single_use"] and mark["other_candidates"]:
+            slots = sorted({a["slot"] for a in mark["other_candidates"]})
+            yield f"敌{mark['enemy']} 夹标 友" + ",".join(map(str, slots)) + "也可攻击"
+
+
+def render(obs, *, lean=False, reward_text=False, loop=False):
     f, ctl = obs["frame"], obs["control"]
     r = f.get("raw") or {}
     p, ctx = r.get("player", {}), r.get("context", {})
     lines = []
     if ctl.get("sequence"):
-        lines.append(f'{ctl["sequence"]} {stats(p)}r{ctx["round"]}{resources(ctx)}d{r.get("draw_pile_count","?")}')
+        if loop:
+            lines.append(f'我{r.get("self_slot","?")} {stats(p)} r{ctx["round"]} {resources(ctx)} d{r.get("draw_pile_count","?")}')
+        else:
+            lines.append(f'{ctl["sequence"]} {stats(p)}r{ctx["round"]}{resources(ctx)}d{r.get("draw_pile_count","?")}')
+        if loop and not ctl["ready"]:
+            lines.append("局面变化中，先 brief 复核")
         for i, e in enumerate(r.get("enemies", [])):
             lines.append(f'{i}{"!" if not e.get("is_hittable", True) else ""} {name(e)} {stats(e)} ' +
                          ",".join(intent(x) for x in e.get("intents", [])))
@@ -79,6 +146,9 @@ def render(obs):
             lines.append("特殊目标 " + " ".join(special))
         if tags:
             lines.append("耗标 " + " ".join(tags))
+        lines.extend(windows(r))
+        if loop:
+            lines.extend(label(o) for o in f["options"] if o["command"]["action"] not in ("play_card", "end_turn"))
         if p.get("potions"):
             lines.append("药 " + " ".join(str(x["index"]) + name(x) + ("" if x.get("can_use") else "!")
                                           for x in p["potions"]))
@@ -90,14 +160,31 @@ def render(obs):
                 continue
             s = "友" + str(a["slot"]) + " " + stats(a)
             if a.get("active") and not a.get("ready"):
-                counts = Counter(name(c) for c in a.get("hand") or [] if c.get("can_play"))
-                s += resources(a) + " " + "".join(n + (f"×{v}" if v > 1 else "") for n,v in counts.items())
+                counts = Counter((name(c) if lean else f'{c["index"]}:{name(c)}') for c in a.get("hand") or [] if c.get("can_play"))
+                s += resources(a) + " " + " ".join(n + (f"×{v}" if v > 1 else "") for n,v in counts.items())
             else:
                 s += "已结束" if a.get("ready") else "未行动中"
             lines.append(s.rstrip())
     else:
         stamp = f'{ctl["session"]}:{ctl["revision"]}' if ctl["ready"] else "等待"
+        if loop and ctl["ready"]:
+            stamp = "可操作"
         lines.append(f'{stamp} {f["screen"]} {f["reason"]}')
+        if ctx:
+            lines.append(f'A{ctx.get("act","?")} F{ctx.get("floor","?")} 我{r.get("self_slot","?")} ' +
+                         " → ".join(str(b.get("id") or "?") for b in ctx.get("bosses") or []))
+            for a in r.get("team", []):
+                if not a["self"]:
+                    lines.append(f'友{a["slot"]} {a.get("character","")} {stats(a)}/{a.get("max_hp","?")}')
+        if r.get("decision") == "card_select":
+            purpose = (r.get("selection_context") or {}).get("purpose", "?")
+            lines.append(f'{purpose} 选{r.get("min_select")}~{r.get("max_select")} 已选{r.get("selected_count")} '
+                         f'{r.get("selected_indices", "")} 确认{bool(r.get("can_confirm"))}')
+        if "blocked_potion" in r:
+            lines.append("满药 " + str(r["blocked_potion"]) + " 持有 " +
+                         " ".join(str(x["index"]) + name(x) for x in p.get("potions", [])))
+        if r.get("event_name"):
+            lines.append(r["event_name"])
         if r.get("decision") == "coop_lobby":
             if "ascension" in r:
                 lines.append("A" + str(r["ascension"]))
@@ -116,12 +203,46 @@ def render(obs):
                     desc = name(a) + " 金" + str(a["cost"])
                 elif k == "cards":
                     desc = name(a) + cost(a)
+                    if reward_text and r.get("decision") == "card_reward":
+                        desc += " " + card_text(a)
+                elif lean and k == "choices":
+                    desc = f'{a["row"]},{a["col"]} {a["type"]}' + ("*" if a.get("marked") else "")
+                elif lean and k == "rewards":
+                    desc = f'{a["reward_type"]} {a.get("description","")}' + ("" if a.get("claimable") else "!")
+                elif lean and k == "map_votes":
+                    desc = f'席{a["slot"]} ' + ("未投" if a.get("row") is None else f'{a["row"]},{a["col"]}')
                 elif k == "options":
                     desc = a.get("title") or a.get("text_key") or str(a)
+                    if a.get("is_locked") or a.get("is_enabled") is False:
+                        desc += "!"
+                    if a.get("will_kill_player"):
+                        desc += " 致死"
+                    if a.get("description"):
+                        desc += " " + card_text(a)
                 elif k == "bundles":
                     desc = " ".join(name(c) for c in a["cards"])
                 else:
                     desc = json.dumps(a, ensure_ascii=False, separators=(",", ":"))
-                lines.append(f"{k}{a.get('index',i)} {desc}")
-        lines.extend(label(o) for o in f["options"])
+                idx = a.get("index", i)
+                prefix = "c" if loop and k == "cards" else k
+                if k == "cards":
+                    for key in ("enchantment", "affliction"):
+                        if a.get(key):
+                            desc += " " + a[key] + str(a.get(key + "_amount", ""))
+                lines.append(f"{prefix}{idx} {desc}")
+        compact_picks = []
+        for o in f["options"]:
+            value = label(o)
+            if loop and lean:
+                value = value.replace("choice-", "", 1)
+                cmd = o["command"]
+                if cmd["action"] in ("select_cards", "select_card_reward"):
+                    args = cmd["args"]
+                    compact_picks.append(o["id"].removeprefix("choice-") + "=c" + str(args.get("indices", args.get("card_index"))))
+                    continue
+            lines.append(value)
+        if compact_picks:
+            lines.append(" ".join(compact_picks))
+    if ctl.get("quicksl_auto"):
+        lines.append("QuickSL 自动同意开")
     return "\n".join(lines)
