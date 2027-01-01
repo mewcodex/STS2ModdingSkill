@@ -37,7 +37,7 @@ description: 开发、维护、调试和发布《杀戮尖塔 2》（STS2）模�
 | 安装、版本、API | [环境](references/environment.md) · [ILSpy 与 GDRE](references/reverse-engineering.md) · [依赖与来源](references/sources-and-libraries.md) |
 | 构建、加载、故障 | [构建与部署](references/development.md#构建到真正生效) · [调试](references/debugging.md) · [按症状查](references/faq.md) · [最小代码模组](assets/minimal-code-mod) |
 | 改卡与结算 | [单卡实现](references/card-implementation.md#改一张牌要看哪些地方) · [触发与复制](references/combat-mechanics.md) · [状态与联机](references/state-and-multiplayer.md) |
-| 角色与移植 | [项目范围](references/project-scope.md) · [选人与场景](references/characters.md) · [图鉴与先古](references/character-integration.md) · [先古与建筑师对话](references/character-integration.md#先古之民与建筑师对话) · [事件与遗物差分](references/character-integration.md#事件与遗物的角色差分) · [版本迁移](references/version-migration.md) |
+| 角色与移植 | [项目范围](references/project-scope.md) · [选人与场景](references/characters.md) · [图鉴与先古](references/character-integration.md) · [专属遗物与描边](references/character-integration.md#角色专属遗物与图鉴描边) · [先古与建筑师对话](references/character-integration.md#先古之民与建筑师对话) · [事件与遗物差分](references/character-integration.md#事件与遗物的角色差分) · [版本迁移](references/version-migration.md) |
 | 文案与美术 | [卡面与耗能](references/localization.md) · [提示与导出](references/tooltips.md) · [卡图](references/card-art.md) · [资源加载](references/resources.md) · [动画](references/animation.md) |
 | 设计与平衡 | [核心玩法](references/character-design.md) · [构筑分化](references/pool-design.md#同一组奖励何时会换选) · [单卡](references/card-design.md) · [卡池分析](references/card-pools.md) · [实战诊断](references/playtesting.md#从战报定位设计问题) |
 | 发布与交接 | [工坊](references/workshop.md) · [交付](references/handoff.md) · [角色手册索引](references/character-manual.md) |
