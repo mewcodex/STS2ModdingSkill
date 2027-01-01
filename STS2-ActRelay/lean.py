@@ -87,6 +87,11 @@ def horizon(frame, rates, split):
     """Min/max work over reachable public routes up to the next possible handoff.
     Third value is the additional work if the same player also takes both bosses.
     """
+    return route_spans(frame, rates, split)[0]
+
+
+def route_spans(frame, rates, split, delay=0):
+    """Compare handing off now with waiting for the scheduled mid-act review."""
     raw = frame["raw"]
     ctx = raw["context"]
     bosses = ctx["bosses"]
@@ -103,7 +108,7 @@ def horizon(frame, rates, split):
     start = key(boss)
     choices = raw["choices"]
     if len(choices) == 1 and choices[0]["type"] == "Boss" and key(choices[0]) == start:
-        return fights, fights, 0
+        return (fights, fights, 0), None
     nodes = {}
     for row in raw["map"]["rows"]:
         for node in row:
@@ -123,12 +128,32 @@ def horizon(frame, rates, split):
             costs[pos] = (n + min(costs[k][0] for k in links), n + max(costs[k][1] for k in links))
     if any(nodes[key(n)]["type"] != n["type"] for n in choices):
         raise ValueError("map menu mismatch")
-    paths = [costs[key(n)] for n in choices]
+    frontier = [key(n) for n in choices]
     extra = 0 if separate else fights
-    return min(p[0] for p in paths) + extra, max(p[1] for p in paths) + extra, fights - extra
+
+    def remaining(points):
+        return min(costs[p][0] for p in points) + extra, max(costs[p][1] for p in points) + extra
+
+    now = (*remaining(frontier), fights - extra)
+    if delay not in (1, 2) or any(p[0] != ctx.get("floor") for p in frontier):
+        return now, None
+    # Only expand legal continuations. The cheapest prefix and cheapest full
+    # route need not coincide, so do not subtract independent min/max costs.
+    paths = [(p, 0) for p in frontier]
+    for _ in range(delay):
+        advanced = []
+        for p, spent in paths:
+            for child in nodes[p]["children"]:
+                q = key(child)
+                if q[0] != p[0]+1 or q == start:
+                    return now, None
+                advanced.append((q, spent + rates[nodes[p]["type"]]))
+        paths = advanced
+    spent = [n for _, n in paths]
+    return now, (delay, min(spent), max(spent), *remaining([p for p, _ in paths]))
 
 
-def estimate(total, director, bounds=None, later=False, rounds=0):
+def estimate(total, director, bounds=None, later=False, rounds=0, *, comparison=None):
     """Heuristic, never a quota reading. Reset the disposable context at each handoff."""
     if total < 1000:
         return "", False
@@ -146,7 +171,15 @@ def estimate(total, director, bounds=None, later=False, rounds=0):
     if extra:
         hint += f"（含双 boss 共{span(lo+extra,hi+extra)}）"
     strong = lo >= calls and (lo + hi) / 2 >= 2 * calls
-    if strong:
+    # A profitable reset can still waste the only mid-act slot too early.
+    # Keep the gate and the keep-reason requirement. Only change the advice.
+    if (comparison and later and director and strong and rounds >= calls
+            and (lo + hi) / 2 > 1.5 * rounds):
+        delay, first_lo, first_hi, last_lo, last_hi = comparison
+        hint += (f"，现在交接后段偏长。若再走{delay}层，本段约{span(rounds+first_lo,rounds+first_hi)}轮，"
+                 f"后段约{span(last_lo,last_hi)}轮")
+        action = "获准暂缓可先 later，否则 handoff"
+    elif strong:
         action = "建议 handoff"
     elif hi + extra < calls:
         action = "可留任时建议 keep"
@@ -157,13 +190,14 @@ def estimate(total, director, bounds=None, later=False, rounds=0):
     return hint + "，" + action + "。", strong
 
 
-def advice(path, start, frame, director, split, later):
+def advice(path, start, frame, director, split, later, *, delay=0):
     total, rounds = usage(path, start)
     try:
-        bounds = horizon(frame, room_rates(path, frame["raw"]["context"]["act"]), split)
+        rates = room_rates(path, frame["raw"]["context"]["act"])
+        bounds, comparison = route_spans(frame, rates, split, delay)
     except (AttributeError, ValueError, KeyError, IndexError, TypeError, OverflowError):
-        bounds = None
-    return estimate(total, director, bounds, later, rounds)
+        bounds, comparison = None, None
+    return estimate(total, director, bounds, later, rounds, comparison=comparison)
 
 
 def handoff_hint(path, start, *, director=False):

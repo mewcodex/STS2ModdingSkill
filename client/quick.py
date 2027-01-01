@@ -12,7 +12,7 @@ import step
 FLOW_PREFIXES = ("f ", "flow ")
 CHAIN_PREFIXES = ("chain ", "batch ", "seq ") + FLOW_PREFIXES
 
-HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / relics / piles / event 事件正文
+HELP = """看 brief / full / choices / status / diagnose / map [full] / deck [all] / relics / piles / event 事件正文
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
@@ -22,8 +22,8 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 核 状态同前、药同前、敌0沿用同回合状态、药名、单敌名。菜单号每屏重看。brief 展开
 简 轻量 #编号:牌名 仅在本段短屏代指相同牌面，不能用 # 下指令。brief 展开\n简 h0-2 指手牌槽0到2。c0~2 指连续相同的可选牌，仍选单个下标。附同沿用本行附魔名
 续 f c2 picked@0 战斗牌组或弃牌单选入手后打敌0，f 1 find:打击+@0?cost=1 只打唯一新增牌。known 查本局基础牌文
-验 f p6 1 先用药水菜单6。X费末牌可接 e 或领奖，中途 X 费要写 ?e=数。e?loss=3 核对感染、灼伤面值
-奖 f g potion relic card 或 f c2 next map:2:3:RestSite smith 火堆升级后选路。只写已决定且存在的动作
+验 f p6 单喝药水菜单6，f p6 1 喝完打1。X费末牌可接 e 或领奖，中途 X 费要写 ?e=数。e?loss=3 核对感染、灼伤面值
+奖 f g potion relic card 按需领。上屏只余药且要拿用 f c2 potion next。火堆升级后选路 f c2 next map:2:3:RestSite smith
 续 f 1 3 e 首屏菜单，容许末尾抽牌和计数变化。f 1 k2 3 弹窗选原手牌槽2。f 1 g card 仅胜利后领金币开卡奖
 验 f 1 3?e=1,b=5 e 核对当前值。e! 放弃已知余牌，抽牌或选牌后不可用。严格预测用 chain
 停 chain 2 end! 明确放弃已知余牌和费用。新动作、异常或可见致死时停。普通 end 仍严格。batch 为战斗别名
@@ -38,17 +38,17 @@ HELP = """看 brief / full / choices / status / diagnose / map / deck [all] / re
 图 空奖励页 next 接预选地图时自动复核，建议写明类型 map:3:4:RestSite。换幕或换首领时停下。
 店 chain leave next map:3:4:RestSite · 仅在决定离店后使用，路线未定则省略 map。买卖单发。
 战 多敌群攻后再指定单体目标，需在群攻后的第一步写齐各敌预计剩血，否则停下复核。
-附 end >> piles 或 chain 1 3 >> power | relics。只在完成后附查，不能追加动作
+附 end >> piles 或 chain 1 3 >> power | relic 0 | potion 1。只在完成后附查，不能追加动作
 续 仅启动器显式开启 -AllowTacticalReload 后，战斗内 sl 原因及改法 可重打当前房间并自动记一次。mark sl 仅记录\n查 look card h0 h2 | piles | relics · seq 4 7 仍仅限普通打防。quit 只退控制台。
 文 界面=可见标签，牌面=游戏格式化。目标预览另列，detail 可核对模板和原始字段。
 物 card p1 r0 查看药槽 1 与遗物 0 的游戏提示，药槽按原编号。
 收 --loop 输出未齐时单独发 . 回车，只回 ·，等前一条的 §。不查游戏，不代表游戏就绪。
 读 --reward-text 普通卡奖直接列牌文，最多五张。复杂选择仍看菜单并用 card c0 c1 查。"""
 HELP_TOPICS = {
-    "": "按菜单号或 end。f 1 3 e 连打，f c2 单选，card c2 查牌。look card h0 | piles 合查。brief 展开，map 路线，known 牌文。help f / pick / reward / all",
-    "f": "f 1 3 e 用首屏菜单，插牌后核实原牌再续打。f 1 3?e=2,b=8 核对费用和盾。X 作末牌，前有动作写 ?e=正数，X=0 单发。f 1 e! 仅放弃已知余牌与费用，抽牌、用药、选牌后不用。f p6 1 先用药。面板按钮单发，resources 查说明。中断看已提交数，勿重发。",
-    "pick": "f c2 单选，裸 c2 查牌。f 1 k2 3 选走原槽2。f c2 h0@1 选走后打候选0。全手单选留位 f c2 stay2@0 或 f c2 stay0。明确新增一个关键词用 f c2+关键词ID stay2@0。牌组或弃牌入手用 f c2 picked@0。多选 f c2 c4 ok，自动提交省略 ok。",
-    "reward": "f 1 g card 击杀后领金开卡奖。f g potion relic card 按存在的项目领取。卡奖或火堆升级 f c2 next，可接 map:3:4:RestSite smith。其他弹窗单发。商店离开用 f leave next。事件选项单发。",
+    "": "按菜单号或 end。f 1 3 e 连打，f c2 单选，card c2 查牌。look card h0 | piles 合查。brief 展开，map 连线，map full 原图，known 牌文。help f / pick / reward / all",
+    "f": "f 1 3 e 用首屏菜单，插牌后核实原牌再续打。f 1 3?e=2,b=8 核对费用和盾。X 作末牌，前有动作写 ?e=正数，X=0 单发。f 1 e! 仅放弃已知余牌与费用，抽牌、用药、选牌后不用。f p6 单喝菜单6，f p6 1 喝完打1。面板按钮单发，resources 查说明。pending 已发齐也看新屏，勿重发。",
+    "pick": "f c2 单选，裸 c2 查牌。f 1 k2 3 选走原槽2。f c2 h0@1 选走后打候选0。全手单选留位 f c2 stay2@0 或 f c2 stay0。明确新增一个关键词用 f c2+关键词ID stay2@0。战斗牌组或弃牌单选入手用 f c2 picked@0。来源不明、变化先单选看新屏。多选 f c2 c4 ok，自动提交省略 ok。",
+    "reward": "f 1 g card 击杀后领金开卡奖。f g potion relic card 按存在的项目领取。上屏只余一瓶药，有空槽且要拿用 f c2 potion next。没有其他奖励或火堆升级用 f c2 next，可接 map:3:4:RestSite smith。其他弹窗单发。商店离开用 f leave next。事件选项单发。",
 }
 
 
@@ -109,6 +109,33 @@ def read_alias(query):
     if prefix and len(words) > 1 and all(re.fullmatch(prefix + r"?[0-9]{1,6}", w) for w in words[1:]):
         return "card " + " ".join(prefix + w.removeprefix(prefix) for w in words[1:])
     return query
+
+
+def follow_queries(tail):
+    """Expand a single optional look wrapper, then whitelist the whole suffix before submitting."""
+    queries = []
+    for raw in tail.split("|"):
+        query = read_alias(raw.strip().removeprefix("look ").strip())
+        if re.fullmatch(r"r[0-9]{1,6}", query):
+            query = "card " + query
+        if not re.fullmatch(
+                r"(?:map(?: full)?|full|deck(?: all)?|known|relics|piles|resources|choices|event|power(?: [^>|]+)?"
+                r"|card(?: (?:[hcdpra]|sr|sp)[0-9]{1,6})+)", query):
+            raise NotSent(">> 后仅允许 1~8 项只读查询，查遗物用 >> card r0 r1")
+        queries.append(query)
+    if not 1 <= len(queries) <= 8:
+        raise NotSent(">> 后仅允许 1~8 项只读查询")
+    return queries
+
+
+def pending_notice(status):
+    match = re.fullmatch(r"已提交([1-9]\d*)/([1-9]\d*) pending(?: (.*))?", status or "")
+    if match:
+        done, size = int(match[1]), int(match[2])
+        if done <= size:
+            note = "已发齐" if done == size else f"余{size-done}步未发"
+            reason = "" if not match[3] or match[3] == "decision_available" else " " + match[3]
+            return f"已提交{done}/{size} pending{reason} · {note}，核对现场勿重发"
 
 
 def ready_picker(previous, room, raw, status):
@@ -231,9 +258,13 @@ class NotSent(ValueError):
 
 def submit(api, obs, stamp, command, hide=False, *, anchor=None):
     # A one-action f still binds the original stamped menu, never a partial plan.
-    single = re.fullmatch(r"(?:flow|f) +(c?)([0-9]{1,6})", command)
+    single = re.fullmatch(r"(?:flow|f) +([cp]?)([0-9]{1,6})", command)
     if single:
-        if not single[1]:
+        if single[1] == "p":
+            option = chains.potion_menu(obs, stamp, single[2])
+            status = api.apply(obs, option)
+            return api.get(ready=True), status
+        elif not single[1]:
             command = single[2]
         else:
             frame = obs["frame"]
@@ -315,18 +346,106 @@ def changed_fields(previous, current):
     return "、".join(changed[:4]) or ("其他公开字段" if before != after else "公开字段相同，凭据已变")
 
 
+def reward_scene(obs):
+    r = obs["frame"].get("raw") or {}
+    ctx = r.get("context") or {}
+    player = (r.get("player") or {}).get("id")
+    if (chains.normal(obs) and player and type(ctx.get("act")) is int and type(ctx.get("floor")) is int
+            and ctx.get("room_type") and not obs["control"].get("busy") and not obs["control"].get("counter_flashing")
+            and not (obs.get("operation_timing") or {}).get("in_flight")):
+        return (obs["control"]["session"], player, ctx["act"], ctx["floor"], ctx["room_type"], ctx.get("current_boss"))
+
+
+def reward_snapshot(obs, remove=None):
+    """Take the public reward list, ignoring only the index that shifts after a claim."""
+    scene = reward_scene(obs)
+    f = obs["frame"]
+    r = f.get("raw") or {}
+    items = r.get("rewards") or []
+    if (not scene or f["screen"] != "REWARD" or r.get("decision") != "navigation"
+            or r.get("blocked_potion") or not isinstance(items, list)):
+        return None
+    seen, left = set(), []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        idx = item.get("index")
+        if (type(idx) is not int or idx < 0 or idx in seen or not item.get("reward_type")
+                or (item["reward_type"] in ("Potion","Relic") and
+                    (not isinstance(item.get("description"),str) or not item["description"].strip()))
+                or type(item.get("claimable")) is not bool):
+            return None
+        seen.add(idx)
+        if idx != remove:
+            left.append({k:v for k,v in item.items() if k != "index"})
+    if remove is not None and remove not in seen:
+        return None
+    return scene, left
+
+
+def reward_hint(items):
+    if (len(items) == 1 and items[0].get("claimable") and items[0].get("reward_type") == "Potion"
+            and isinstance(items[0].get("description"), str) and items[0]["description"].strip()):
+        print("上屏余药", " ".join(items[0]["description"].split()), "· 确定要领可接 potion next")
+    elif items:
+        print("上屏余奖", "、".join(str(v.get("reward_type")) for v in items), "· 选完核对")
+
+
 class LastAction:
     """Keep the actual last submission, including the last step of a chain."""
-    def __init__(self, api):
+    def __init__(self, api, rewards=None):
         self.api = api
         self.last = None
+        self.rewards = rewards
 
     def __getattr__(self, name):
         return getattr(self.api, name)
 
     def apply(self, obs, option):
-        self.last = (obs, option["command"])
+        cmd = option["command"]
+        if self.rewards is not None and cmd["action"] == "ui_claim_reward":
+            self.rewards = reward_snapshot(obs, cmd["args"]["reward_index"])
+        elif cmd["action"] not in ("select_card_reward", "skip_card_reward"):
+            self.rewards = None
+        self.last = (obs, cmd)
         return self.api.apply(obs, option)
+
+    def before_chain_step(self, obs, option):
+        # Both chain parsers call this before submission. A previous card screen
+        # may reveal a *different* potion under the same menu index.
+        action = option["command"]["action"]
+        if self.last and action in ("ui_claim_reward", "ui_proceed_rewards"):
+            last = self.last[1]["action"]
+            if self.rewards is not None:
+                current = reward_snapshot(obs)
+                if (action == "ui_proceed_rewards" and last == "skip_card_reward" and current
+                        and current[1] and not self.rewards[1] and current[0] == self.rewards[0]):
+                    # Only explicit pass-card can reach this with a remaining
+                    # card. Keep its full original state and menu checks.
+                    chains.pass_card(self.last[0]["frame"], obs["frame"])
+                else:
+                    chains.require(self.rewards == current, "余奖或房间变化，单独核对")
+            elif action == "ui_claim_reward" and last in ("select_card_reward", "skip_card_reward"):
+                raise ValueError("未核实开卡奖前的余奖，单独核对")
+        hook = getattr(self.api, "before_chain_step", None)
+        if hook is not None:
+            hook(obs, option)
+
+    def reward_origin(self, after):
+        if not self.last or after["frame"]["screen"] != "CARD_SELECTION":
+            return
+        before, cmd = self.last
+        if (cmd["action"] != "ui_claim_reward" or not chains.advanced(before, after)
+                or (after["frame"].get("raw") or {}).get("decision") != "card_reward"):
+            return
+        idx = (cmd.get("args") or {}).get("reward_index")
+        if type(idx) is not int:
+            return
+        prior = reward_snapshot(before, idx)
+        if (prior is not None and prior[0] == reward_scene(after)
+                and any(x["index"] == idx and x["reward_type"] == "Card" and x["claimable"]
+                        for x in before["frame"]["raw"]["rewards"])):
+            return step.key(after), prior
 
     def selection_change(self, after):
         if not self.last:
@@ -379,10 +498,14 @@ class Console:
         self.lean_count = 0
         self.pick_text = None
         self.pick_source = None
+        self.reward_source = None
         self.notes = CardNotes()
         self.seen_keywords = set()
 
     def inspect(self, view, query):
+        if self.lean and query == "map":
+            print(brief.lineup(view) or "首领未知")
+            return brief.map_details(view["frame"], short=True)
         if query == "known":
             return self.notes.show(view)
         if query == "help" or query.startswith("help "):
@@ -403,7 +526,7 @@ class Console:
             print("未提交 ·", str(exc)[:150], "请按刷新后的菜单决定")
             self.handle("brief")
 
-    def handle(self, command, explicit=None):
+    def handle(self, command, explicit=None, *, defer_map=False):
         if command == "help" or command.startswith("help "):
             help_topic(command[4:].strip())
             return
@@ -425,12 +548,7 @@ class Console:
             if explicit is not None or any(pieces[-1] in (c.get("name"), c.get("id")) for c in pool):
                 named = False
         if sep and (named or head.isdecimal() or head == "end" or head.startswith(CHAIN_PREFIXES)):
-            follow = [q.strip() for q in tail.split("|")]
-            follow = ["card " + q if re.fullmatch(r"r[0-9]{1,6}", q) else q for q in follow]
-            if not 1 <= len(follow) <= 8 or not all(re.fullmatch(
-                    r"(?:map|full|deck(?: all)?|known|relics|piles|resources|choices|event|power(?: [^>|]+)?"
-                    r"|card(?: (?:[hcdpra]|sr|sp)[0-9]{1,6})+)", q) for q in follow):
-                raise NotSent(">> 后仅允许 1~8 项只读查询，查遗物用 >> card r0 r1")
+            follow = follow_queries(tail)
             command = head
         read = getattr(self.api, "get_for_read", None)
         lookup = ""
@@ -446,6 +564,8 @@ class Console:
             obs = self.api.get(ready=True)
         view = step.public_view(obs, self.hide)
         stamp = step.key(obs)
+        if self.reward_source and self.reward_source[0] != stamp:
+            self.reward_source = None
         prior = self.previous
         self.previous = None
         status = None
@@ -462,7 +582,7 @@ class Console:
                 print("未提交 ·", reason)
             else:
                 try:
-                    trace = LastAction(self.api)
+                    trace = LastAction(self.api, self.reward_source[1] if self.reward_source else None)
                     source = self.pick_source if self.pick_source and self.pick_source[0] == stamp else None
                     obs, status = submit(trace, obs, seen, command, self.hide,
                                          anchor=source[1] if source else None)
@@ -472,6 +592,7 @@ class Console:
                                             and step.panel_index(obs["frame"]) is not None)
                                            or re.match(r"已提交[1-9]\d*/\d+ 停在 ", status or "")))
                     self.pick_source = None
+                    self.reward_source = trace.reward_origin(obs) if status == "completed" else None
                     if not self.hide and (word := trace.selection_change(obs)) and word not in self.seen_keywords:
                         self.seen_keywords.add(word)
                         print(f"所选牌新增关键词 {word}。确认同效果才用 c槽+{word} 接 stay槽")
@@ -496,6 +617,8 @@ class Console:
                     status = "已重新观察"
                 if stop := settled_stop(status):
                     print(stop[1], stop[2] or "结算变化", "勿重发")
+                elif notice := pending_notice(status):
+                    print(notice)
                 elif status != "completed":
                     print(status, "核对当前画面，勿重发")
                 view = step.public_view(obs, self.hide)
@@ -601,7 +724,17 @@ class Console:
             self.previous = prior
         brief.overview(view, show_boss, same_turn, dense=dense, previous=prior if same_turn else None,
                        reward_text=self.reward_text, lean=small, aliases=self.aliases if self.lean and dense else None,
-                       reuse_drinks=reuse_drinks, repeat=repeat, refresh=refresh)
+                       reuse_drinks=reuse_drinks, repeat=repeat, refresh=refresh, defer_map=defer_map)
+        if ready and frame["screen"] == "CARD_SELECTION":
+            if self.reward_source and self.reward_source[0] == stamp:
+                reward_hint(self.reward_source[1][1])
+            src = raw.get("selection_context") or {}
+            if (not repeat and src.get("source_zone") != "hand" and raw.get("min_select") == 1
+                    and raw.get("max_select") == 1 and not raw.get("selected_count")):
+                if self.pick_source and self.pick_source[0] == stamp and chains.pool_pick(raw):
+                    print("确认唯一入手且目标相符才接 picked")
+                elif src.get("purpose") in ("combat_choice", "transform"):
+                    print("先选再看新屏，不接 picked")
         if ready and frame["screen"] == "COMBAT":
             self.previous = raw
         self.room = room

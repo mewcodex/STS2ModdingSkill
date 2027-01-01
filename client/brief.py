@@ -587,8 +587,64 @@ def route_examples(frame, *, detail=False):
     return title + " 估进场血药 " + " | ".join(examples)
 
 
+def short_map(rows):
+    """Factor out the row only if every edge goes to the immediately following row."""
+    lines = ["行|列地点>下行列，@当前 *标记"]
+    for nodes in rows:
+        if not nodes:
+            return None
+        row = nodes[0].get("row")
+        if type(row) is not int or row < 0:
+            return None
+        cells = []
+        for v in nodes:
+            col, kind, children = v.get("col"), v.get("type"), v.get("children")
+            if (type(col) is not int or col < 0 or type(v.get("row")) is not int
+                    or v["row"] != row or not isinstance(kind, str) or kind not in MAP_SIGNS or not isinstance(children, list)
+                    or any(not isinstance(c, dict) or type(c.get("row")) is not int or c["row"] != row+1
+                           or type(c.get("col")) is not int or c["col"] < 0 for c in children)):
+                return None
+            marks = ("*" if v.get("marked") else "") + ("@" if v.get("current") else "")
+            cells.append(f"{col}{MAP_SIGNS[kind]}{marks}>" + ",".join(str(c["col"]) for c in children))
+        lines.append(f"{row}|" + " ".join(cells))
+    return "\n".join(lines) if rows else None
+
+
+def map_node_ok(node):
+    if (not isinstance(node, dict) or type(node.get("row")) is not int
+            or type(node.get("col")) is not int or not isinstance(node.get("type"), str)):
+        return False
+    children = node.get("children")
+    return children is None or (isinstance(children, list) and all(
+        isinstance(c, dict) and type(c.get("col")) is int and ("row" not in c or type(c["row"]) is int)
+        for c in children))
+
+
+def map_details(frame, *, short=False):
+    """Keep all nodes, branches, marks and route examples. No new game observation."""
+    layout = (frame.get("raw") or {}).get("map") or {}
+    rows = layout.get("rows", []) if isinstance(layout, dict) else None
+    if not isinstance(rows, list) or any(not isinstance(r, list) or not all(map(map_node_ok, r)) for r in rows):
+        print("地图连线不完整，核对现场后再选路")
+        return
+    if frame["screen"] == "MAP" and (routes := route_examples(frame, detail=True)):
+        print(routes)
+    if not rows:
+        print("当前没有地图连线")
+        return
+    def cell(v):
+        # Preserve nonstandard destinations instead of implying adjacent rows.
+        dest = ",".join(str(c["col"]) if c.get("row") == v["row"]+1
+                        else f"({c.get('row','?')},{c['col']})" for c in v.get("children") or [])
+        return (f"{v['row']},{v['col']}{v['type']}" + ("*" if v.get("marked") else "")
+                + ("@" if v.get("current") else "") + ">" + dest)
+    full = "\n".join(" ".join(cell(v) for v in row) for row in rows)
+    small = short_map(rows) if short else None
+    print(small if small and len(small) < len(full) else full)
+
+
 def overview(view, show_boss=True, short=False, *, dense=False, previous=None, reward_text=False, lean=False,
-             aliases=None, reuse_drinks=False, repeat=False, refresh=False):
+             aliases=None, reuse_drinks=False, repeat=False, refresh=False, defer_map=False):
     frame = view["frame"]
     raw = frame.get("raw") or {}
     screen = frame["screen"]
@@ -673,7 +729,7 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                       if any(o["command"]["action"] == "discard_potion" for o in frame["options"])
                       else "药槽已满，当前不能弃药。")
         elif screen == "MAP":
-            if routes := route_examples(frame):
+            if not defer_map and (routes := route_examples(frame)):
                 print(routes)
             marks = [(p["row"], p["col"]) for row in (raw.get("map") or {}).get("rows", [])
                      for p in row if p.get("marked")]
@@ -690,7 +746,8 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
                       "锁定" if locked else "", "致死" if v.get("will_kill_player") else "")
         elif raw.get("rewards"):
             for v in raw["rewards"]:
-                print(v["index"], v["reward_type"], v["description"], "不可领" if not v.get("claimable") else "")
+                print(v["index"], v["reward_type"], v.get("description") or "名称未知",
+                      "不可领" if not v.get("claimable") else "")
         if raw.get("blocked_potion"):
             print("药水受阻", compact(raw["blocked_potion"]))
     if frame.get("reason") and frame["reason"] != "decision_available":
@@ -949,14 +1006,7 @@ def inspect(view, query):
             print(k, grouped(sorted(r.get(k) or [], key=lambda c: c.get("id",""))))
     elif op == "map":
         print(lineup(view) or "首领未知")
-        if frame["screen"] == "MAP" and (routes := route_examples(frame, detail=True)):
-            print(routes)
-        if not (r.get("map") or {}).get("rows"):
-            print("当前没有地图连线")
-        for row in (r.get("map") or {}).get("rows") or []:
-            print(" ".join(f"{v['row']},{v['col']}{v['type']}"
-                           + ("*" if v.get("marked") else "") + ("@" if v.get("current") else "")
-                           + ">" + ",".join(str(j["col"]) for j in v.get("children") or []) for v in row))
+        map_details(frame)
     elif op == "choices":
         if frame["screen"] == "CARD_SELECTION":
             candidates(r, menu(frame)[1])

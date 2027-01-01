@@ -153,6 +153,37 @@ class Efficiency(unittest.TestCase):
             f["raw"]["context"]["bosses"]=f["raw"]["context"]["bosses"][:1]
             self.assertFalse(q.due(f))
 
+    def test_watch_last_action_and_handoff_are_distinct_from_read_only_polls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/"session.json").write_text(json.dumps(dict(profile="Agent115-"+"b"*32)))
+            (root/"pid.txt").write_text("17")
+            (root/".relay.json").write_text(json.dumps(dict(act=2,phase="handoff",leg=1,plan="private")))
+            probe=lambda *_:(1100,800)
+            recent = dict(raw=dict(context=dict(act=2,floor=7)),action=dict(action="play_card"),
+                          ack_at=1,status="pending")
+            trail = root/"manual-trajectory.jsonl"
+            trail.write_bytes(json.dumps(recent).encode() + b'\n{"incomplete')
+            log = root/"console-sample.jsonl"
+            log.write_text(json.dumps(dict(command="help",done=2,room=[2,8,"Shop"]))+"\n")
+            row = watch.sample(root,300,probe)
+            self.assertEqual(row["status"],"running")
+            self.assertEqual(row["floor"],8)
+            text = watch.summary("snapshot",3100,5500,[row])
+            for item in ("待接2.1","PID17","play_card/pending","3100/5500"):
+                self.assertIn(item,text)
+            self.assertNotIn("private",text)
+            trail.write_text(json.dumps(dict(recent,status="private message",ack_at=4))+"\n")
+            row = watch.sample(root,300,probe)
+            self.assertEqual(row["floor"],7)
+            self.assertEqual(row["reason"],"action_unverified")
+            self.assertNotIn("private message",json.dumps(row))
+            self.assertEqual(watch.decision([row],8000,8000,1500,2500,1),("check",0))
+            (root/"result.run").touch()
+            finish = watch.sample(root,300,lambda *_:None)
+            self.assertEqual(finish["status"], "finish_check")
+            self.assertIn("进程未核实",watch.summary("finish_check",3000,5100,[finish]))
+
     def test_watch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

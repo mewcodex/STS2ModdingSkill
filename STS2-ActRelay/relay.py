@@ -245,7 +245,7 @@ class Relay:
         return obs
 
     def start(self, recover=False, extra=False):
-        import step
+        import brief, step
         self.extra = extra
         settings = [self.hide, self.descriptions, extra] + ([True] if self.split else [])
         data = json.loads(self.path.read_bytes()) if self.path.exists() else {}
@@ -287,19 +287,28 @@ class Relay:
                   or (recover and extra and self.number == 3 and current == 4), "现场幕次不符")
         if self.director:
             print(f"Director {self.director} · {stage(self.number,self.boss,self.leg)} · 退出后仅回报末行标志")
-        self.console.handle("brief")
+        # Only print the detailed graph after the existing double stamp check.
+        show_map = data.get("phase") == "handoff" and not self.boss and hasattr(brief, "map_details")
+        if show_map:
+            self.console.handle("brief", defer_map=True)
+        else:
+            self.console.handle("brief")
         check(self.console.stamp == step.key(initial), "首次观察期间画面改变，请重新核对")
+        if (not data and initial["frame"]["screen"] == "EVENT"
+                and not (initial["frame"]["raw"].get("map") or {}).get("rows")):
+            print("开场尚无连线，进入地图再查 map。")
         if data.get("phase") == "handoff":
             query = ""
             if not self.hide and hasattr(getattr(self.console, "notes", None), "lookup"):
                 self.console.notes.restore(data.get("consulted"))
                 query = self.console.notes.lookup(initial["frame"]["raw"], 2)
             initial = self.map_check(self.number,self.boss, bool(self.leg), lookup=query)
+            if show_map:
+                brief.map_details(step.public_view(initial, self.hide)["frame"], short=self.console.lean)
             print("交接核对通过，上一位的计划仅供参考。", data["plan"])
             r = data["receipt"]
             print("上段末次请求", r["count"], r["action"], r["status"], "已在交接地图，切勿重发")
         if (self.number > 1 or self.leg or recover) and initial["frame"]["raw"].get("player"):
-            import brief
             # The startup screen has already passed the session, stamp and map checks.
             view = step.public_view(initial, self.hide)
             for query in ("deck","relics"):
@@ -439,7 +448,9 @@ class Relay:
         if due or gate:
             ctx = f["raw"]["context"]
             later = due and ctx["floor"] < last_mid(ctx, self.split)
-            hint, self.strong = lean.advice(self.log, self.log_start, f, bool(self.director), self.split, later)
+            delay = min(2, last_mid(ctx, self.split) - ctx["floor"]) if later and not self.postpone else 0
+            hint, self.strong = lean.advice(self.log, self.log_start, f, bool(self.director), self.split, later,
+                                            delay=delay)
             if hint:
                 print(hint)
             label = f"幕中交接 {self.number}.1" if due else "双首领前"

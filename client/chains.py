@@ -817,6 +817,37 @@ def combat_token(view, args, guard, *, forgo=None, known_loss=0, inactive_panels
     return "end"
 
 
+def potion_menu(obs, stamp, menu):
+    """pN always binds a use action at menu N, never inventory slot N."""
+    f = obs["frame"]
+    require(f["screen"] == "COMBAT" and normal(obs) and not obs["control"].get("busy")
+            and not obs["control"].get("counter_flashing") and not (obs.get("operation_timing") or {}).get("in_flight"),
+            "仅在稳定战斗画面用 p菜单号")
+    option = step.resolve(obs, stamp, menu)
+    cmd = option["command"]
+    args = cmd.get("args") or {}
+    require(cmd["action"] == "use_potion" and set(args) in ({"potion_index"}, {"potion_index","target_index"})
+            and type(args["potion_index"]) is int and args["potion_index"] >= 0, "p 后写当前使用药水的菜单号")
+    r = f["raw"]
+    pots = [p for p in r["player"].get("potions") or [] if p.get("index") == args["potion_index"]]
+    require(len(pots) == 1 and type(pots[0].get("index")) is int and pots[0].get("id")
+            and pots[0].get("can_use") is True, "药水身份或可用性不明")
+    if "target_index" in args:
+        require(type(args["target_index"]) is int and 0 <= args["target_index"] < len(r.get("enemies") or []),
+                "特殊药水目标请用单独菜单号")
+    return option
+
+
+def pool_pick(r):
+    """Only the selector's own confirmed deck/discard provenance permits picked."""
+    src = r.get("selection_context") or {}
+    return (src.get("in_combat") is True and src.get("provenance") == "gui_selector"
+            and src.get("purpose") == "combat_choice" and src.get("source_zone") in ("deck", "discard")
+            and not r.get("selected_count") and not r.get("selected_indices")
+            and r.get("can_skip") == src.get("can_skip") and type(r.get("can_skip")) is bool
+            and all(type(s.get(k)) is int and s[k] == 1 for s in (r,src) for k in ("min_select","max_select")))
+
+
 REWARDS = {"gold": "Gold", "card": "Card", "potion": "Potion", "relic": "Relic"}
 CHEST = {"open": "ui_open_chest", "take": "ui_claim_chest_relic"}
 MAP = re.compile(r"map:(\d+):(\d+)(?::([A-Za-z_]+))?(\*)?")

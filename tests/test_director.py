@@ -112,6 +112,31 @@ class Director(unittest.TestCase):
         text = self.cli("--next 2 --after 1")
         self.assertIn("熟牌 查过的牌文", text)
 
+    def test_handoff_prints_current_public_graph_once_without_playing(self):
+        view = room(2)
+        r = view["frame"]["raw"]
+        r["map"] = dict(rows=[[dict(row=i, col=3, type="Monster" if i<16 else "Boss",
+                                    marked=i==2, children=[dict(row=i+1,col=3)] if i<16 else [])]
+                              for i in range(1,17)])
+        self.write("next.json", view)
+        self.cli("--act 1 --director lean", "0\nhandoff 到地图\n")
+        before = (self.root/"manual-trajectory.jsonl").read_bytes()
+        text = self.cli("--next 2 --after 1")
+        self.assertIn("2|3怪*>3", text)
+        self.assertIn("16|3boss>", text)
+        self.assertEqual(text.count("到boss示例"), 1)
+        self.assertIn("本幕首领 A → B",text)
+        self.assertEqual(before,(self.root/"manual-trajectory.jsonl").read_bytes())
+
+    def test_opening_event_defers_map_until_visible(self):
+        opening = room(1, 1)
+        opening["frame"].update(screen="EVENT", options=[])
+        opening["frame"]["raw"].update(decision="event", choices=[], event_id="TEST")
+        self.write("screen.json", opening)
+        out = self.cli("--act 1 --director lean")
+        self.assertIn("进入地图再查 map", out)
+        self.assertFalse((self.root/"manual-trajectory.jsonl").exists())
+
     def test_sphere_before_and_after_rewards(self):
         self.write("next.json", room(2))
         self.cli("--act 1 --director lean", "0\nhandoff 计划\n")

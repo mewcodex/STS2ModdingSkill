@@ -135,9 +135,9 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 
 ## 多局监控
 
-多开须获授权，每局独立目录、端口和控制台。让每个 Director 只管一局。主对话用 `python -B STS2-ActRelay/watch.py --client A/client --client B/client` 合看。待开局时可加 `--wait 900 --next-mib 2200 --reserve-mib 1500` 长等一次。秒数和 MiB 仅为例子，按实际峰值和用户任务设置。脚本只读，不派发也不接管游戏。
+多开须获授权，每局独立目录、端口和控制台。让每个 Director 只管一局。主对话用 `python -X utf8 -B STS2-ActRelay/watch.py --brief --client A/client --client B/client` 合看。每行有阶段、楼层、进程、私有内存、末步回执和异常原因。省去 `--brief` 返回 JSON。待开局时可加 `--wait 900 --next-mib 2200 --reserve-mib 1500` 长等一次。秒数和 MiB 仅为例子，按实际峰值和用户任务设置。脚本只读，不派发也不接管游戏。
 
-`capacity` 表示连续两次采样的物理内存和系统提交余量都足够。复核后一次只增一局。`pressure` 暂不增开，`check` 查停滞或进程异常，`finish_check` 等 Director 核验终局。超时或日志静止不说明已退出。宿主等待脚本退出后读摘要，避免定时拉取整局轨迹。阻塞消息优先。仅单局且无需监控时直接长等 Director。
+`capacity` 表示连续两次采样的物理内存和系统提交余量都足够。复核后一次只增一局。`pressure` 暂不增开，`check` 查停滞或进程异常，`finish_check` 等 Director 核验终局。末次回执取自已写完的动作记录，可能早于当前读屏。进程未核实、超时或静止都不说明已退出。运行正常就等 Director 回报，补位、异常或结束再查详情。阻塞消息优先。仅单局且无需监控时直接长等 Director。
 
 ## 轻量接力
 
@@ -152,9 +152,9 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 用户授权嵌套且环境支持时，由一名 Director 负责单局交接与收尾。新环境可先用工具包的 `STS2-ActRelay/PROBE.md` 验证派发、空历史和唤醒行为。已验证环境直接使用。主对话持有独立启动器，游戏就绪后派 Director，长等待至终局或阻塞。所有派发使用 `fork_turns="none"`。对话环境负责派发，Python 负责核验。
 
 - 给 Director 传 `STS2-ActRelay/DIRECTOR.md` 与 client 路径、角色、种子、难度、首段参数、留任和读档规则、收尾权限。用户指定的模型及推理强度逐级传递。仅在要求测试时先派一位只回复 `PROBE_OK` 的测试 Player。正式 Player 每段换新名字，串行手选，不再派发。
-- 动态接力首段用 `--act 1 --director lean` 或 `--act 1 --director normal --adaptive --split-boss`，最多七段。普通只按幕交接可省去后两个开关。隐藏意图、奖励牌文、额外幕等只在首段传。收到 `RELAY_READY` 后用实际 `--next 阶段 --after 步数`。Player 先读 `PLAYER.md`，接手用首屏、计划和已见牌文，不转发历史，不重复全读技能。
+- 动态接力首段用 `--act 1 --director lean` 或 `--act 1 --director normal --adaptive --split-boss`，最多七段。普通只按幕交接可省去后两个开关。隐藏意图、奖励牌文、额外幕等只在首段传。收到 `RELAY_READY` 后用实际 `--next 阶段 --after 步数`。Player 先读 `PLAYER.md`，换幕或幕中交接直接看首屏连线、计划和已见牌文。双 boss 前核实顺序和资源。不转发历史，不重复全读技能。
 - 换幕必交。幕中或双 boss 前默认 `handoff 简短计划`。过约三分之一幕且本段达 12k 终端量即可提前试算，只在高收益时提前提示。第三幕先看双 boss 前还要多少调用，换人后按新段重算。只按公开路线和此前各类房间耗时估算，不能据此判断问号内容或实际额度。双 boss 由同一人打完。
-- 获准留任时，轻量默认按建议，普通保留判断。预计调用达回本量两倍且短路线也能回本，优先交接。轻量 Director 此时留任需 `keep 简短理由`。收益不确定且仍有机会可 `later`，推进两层或推进一层后新增约 6k 终端量时重评。`keep` 跳过剩余幕中提示，双 boss 前用则负责至结算。恢复同段保留决定。
+- 获准留任时，轻量默认按建议，普通保留判断。预计能回本时优先交接。首次提示后段偏长时，对照现在和再走一两层的两段长度。获准时可先 `later`，保留本幕唯一一次幕中交接。高收益时轻量 Director 要求 `keep 简短理由`。暂缓后推进两层或推进一层后新增约 6k 终端量时重评。`keep` 跳过剩余幕中提示，双 boss 前用则负责至结算。恢复同段保留决定。
 - 出现阻塞时先确认旧控制台退出，再运行 `check.py --client RUN/client --director-status`。只有 `RELAY_PAUSED` 才用 `--resume 阶段` 续接，优先交还原 Player。先核对末步和画面，不重发。跨长暂停先检查[游戏实例和隔离档](#恢复与退出)。
 - 收到 `RELAY_END` 后，Director 用 `check.py --client RUN/client --finish --end-stage 阶段 --after 步数` 核对终局回执和原生战绩。获准关闭时加 `--stop`。主对话确认游戏退出并复盘。
 

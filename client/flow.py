@@ -213,28 +213,13 @@ def compile_plan(obs, stamp, command, hide, anchor=None):
                     used.add(slot)
                     i += 1
             else:
-                require(src.get("in_combat") is True and src.get("provenance") == "gui_selector"
-                        and src.get("purpose") == "combat_choice" and src.get("source_zone") in ("deck", "discard")
-                        and not r.get("selected_count") and not r.get("selected_indices")
-                        and r.get("can_skip") == src.get("can_skip") and type(r.get("can_skip")) is bool
-                        and r.get("min_select") == src.get("min_select") == 1
-                        and r.get("max_select") == src.get("max_select") == 1
-                        and len(plan) == 1 and plan[0] is not None
-                        and DYNAMIC.fullmatch(names[i]), "仅支持明确的战斗单选入手后续打")
+                require(ch.pool_pick(r) and len(plan) == 1 and plan[0] is not None
+                        and DYNAMIC.fullmatch(names[i]), "仅支持明确的战斗单选入手后续打，先选再核对新手牌")
             require(i == len(names) or names[i] == "end" or DYNAMIC.fullmatch(names[i]), "选牌后用 h、stay、picked、find 或 e，见 help pick")
     if combat:
         require(not hide and ch.visible(initial), "意图不明，单步操作")
         if m := POTION.fullmatch(names[0]):
-            cmd = step.resolve(obs, stamp, m[1])["command"]
-            args = cmd.get("args") or {}
-            require(cmd["action"] == "use_potion" and set(args) in ({"potion_index"}, {"potion_index","target_index"}),
-                    "p 后写当前使用药水的菜单号")
-            pots = [p for p in r["player"].get("potions") or [] if p.get("index") == args["potion_index"]]
-            require(len(pots) == 1 and pots[0].get("id") and pots[0].get("can_use") is True,
-                    "药水身份或可用性不明")
-            if "target_index" in args:
-                require(0 <= args["target_index"] < len(r["enemies"]), "特殊药水目标请单发")
-            moves[0] = args
+            moves[0] = ch.potion_menu(obs, stamp, m[1])["command"]["args"]
             i += 1
         while i < len(names) and names[i].isdecimal():
             args = step.resolve(obs, stamp, names[i])["command"].get("args") or {}
