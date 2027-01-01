@@ -45,6 +45,48 @@ class Coop(unittest.TestCase):
         self.raw = self.obs["frame"]["raw"]
         self.opt = self.obs["frame"]["options"][0]
 
+    def test_mend_shows_actual_seat_not_list_position(self):
+        self.obs["frame"]["screen"] = "TARGET_SELECTION"
+        self.raw.update(decision="choose_target", self_slot=3, targets=[
+            dict(target_index=0, player_slot=4, id="CHARACTER.DEFECT", hp=2, max_hp=77)])
+        self.opt["command"] = dict(action="choose_target", args=dict(target_index=0, player_slot=4))
+        panel = coop.render(self.obs, lean=True, loop=True)
+        self.assertIn("席4", panel)
+        self.assertIn("2/77", panel)
+        self.assertIn("\n2 choose_target target_index=0 player_slot=4", panel)
+
+    def test_merchant_actions_share_native_sync(self):
+        # All four entry points previously called the local-only handler directly.
+        src = (Path(__file__).resolve().parents[1] / "src" / "Game" / "GameActionService.cs").read_text("utf-8")
+        self.assertNotIn("OnTryPurchaseUnsynchronized", src)
+        self.assertNotIn("TryPurchaseEntryWithIdUnsynchronized", src)
+        self.assertIn("sync.PurchaseLocalEntry(entry)", src)
+        for method in ("BuyCard", "BuyRelic", "BuyPotion", "RemoveCardAtShop"):
+            handler = src.split("Task<ActionResponsePayload> Execute" + method + "Async(", 1)[1].split("\n    }", 1)[0]
+            self.assertEqual(handler.count("PurchaseAtShop(inventory, entry)"), 1, method)
+
+    def test_shop_requires_synced_bridge_before_arm(self):
+        self.raw["decision"] = "shop"
+        for op in ("buy_card", "buy_relic", "buy_potion", "remove_card"):
+            self.opt["command"] = dict(action=op, args={})
+            for flag in (None, False, "true"):
+                self.api.posts.clear()
+                self.raw.pop("merchant_sync", None)
+                if flag is not None:
+                    self.raw["merchant_sync"] = flag
+                with self.assertRaisesRegex(ValueError, "联机同步"):
+                    coop.act(self.api, coop.key(self.obs), self.opt["id"])
+                self.assertEqual(self.api.posts, [])
+            self.raw["merchant_sync"] = True
+            coop.act(self.api, coop.key(self.obs), self.opt["id"])
+            self.assertEqual([op for op, _ in self.api.posts], ["arm", "action"])
+
+    def test_legacy_shop_exit_still_allowed(self):
+        self.raw["decision"] = "shop"
+        self.opt["command"] = dict(action="leave_room", args={})
+        coop.act(self.api, coop.key(self.obs), self.opt["id"])
+        self.assertEqual([op for op, _ in self.api.posts], ["arm", "action"])
+
     def test_tag(self):
         cmd = self.opt["command"]
         self.assertTrue(consumption(self.raw, cmd))

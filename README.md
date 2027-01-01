@@ -65,6 +65,6 @@ python -X utf8 -B STS2-ActRelay/relay.py --client client --act 1 --director lean
 
 独自游玩改用 `python -X utf8 -B client/quick.py --loop --lean`。两种入口都可加 `--reward-text` 查看奖励牌文。结算按[收尾流程](STS2-ActRelay/README.md#交接恢复和终局)核对原生战绩。单人实例上限 150 分钟，提前停止或续局见[恢复与退出](sts2-play/references/runtime.md#恢复与退出)。
 
-本包适配单人桥接 **0.2.38** 和联机桥接 **0.5.0**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
+本包适配单人桥接 **0.2.38** 和联机桥接 **0.5.1**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
 
 [高级选项与构建](docs/single-player.md) · [回放制作](sts2-play/references/replay.md) · [来源说明](NOTICE.md) · [许可](LICENSE)

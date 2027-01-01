@@ -144,7 +144,7 @@ internal static class GameActionService
             var candidates = GameStateService.BridgeTargetCandidates(picker);
             if (index < 0 || index >= candidates.Length)
                 throw new ApiException(409, "invalid_target", "Target picker candidate changed.");
-            picker.OnNodeHovered(candidates[index]);
+            picker.OnNodeHovered(candidates[index].Node);
             picker._Input(new InputEventAction { Action = MegaCrit.Sts2.Core.ControllerInput.MegaInput.select, Pressed = true });
         }
         else
@@ -2057,73 +2057,15 @@ internal static class GameActionService
             });
         }
 
-        // Evolution opens a separate overlay. The native button awaits it and
-        // runs AfterSelectingOption, including restoring Proceed on the rest screen.
-        if (options[request.option_index.Value] is MegaCrit.Sts2.Core.Entities.RestSite.EvolveRestSiteOption evolve)
-        {
-            var button = (currentScreen as NRestSiteRoom)?.GetButtonForOption(evolve);
-            if (button == null || !button.IsVisibleInTree() || !button.IsEnabled)
-                throw new ApiException(409, "invalid_action", "Evolution button is not ready.");
-            button.ForceClick();
-            await WaitForNextFrameAsync();
-            return new ActionResponsePayload { action = "choose_rest_option", status = "pending", stable = false };
-        }
-
-        // Fire-and-forget: ChooseLocalOption returns Task<bool> which for SMITH
-        // blocks until card selection completes. We must not await it, otherwise
-        // the HTTP response would be stuck waiting for the AI to interact with
-        // the card selection screen.
-        ObserveBackgroundResult(
-            RunManager.Instance.RestSiteSynchronizer.ChooseLocalOption(request.option_index.Value),
-            "choose_rest_option");
-        var stable = await WaitForRestOptionTransitionAsync(TimeSpan.FromSeconds(10));
-
-        return new ActionResponsePayload
-        {
-            action = "choose_rest_option",
-            status = stable ? "completed" : "pending",
-            stable = stable,
-            message = stable ? "Action completed." : "Action queued but state is still transitioning.",
-            state = new()
-        };
-    }
-
-    /// <summary>
-    /// Waits for rest site state to change after choosing an option.
-    /// Detects: screen change (SMITH  - card selection), ProceedButton appearance
-    /// (HEAL), or options list change.
-    /// </summary>
-    private static async Task<bool> WaitForRestOptionTransitionAsync(TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
-        {
-            await WaitForNextFrameAsync();
-
-            var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
-
-            // Screen changed entirely (e.g. SMITH opened card selection)
-            if (currentScreen is not NRestSiteRoom restSiteRoom)
-            {
-                return true;
-            }
-
-            // ProceedButton became available (e.g. after HEAL)
-            var proceedButton = restSiteRoom.ProceedButton;
-            if (proceedButton != null && GodotObject.IsInstanceValid(proceedButton) && proceedButton.IsEnabled)
-            {
-                return true;
-            }
-
-            if (RunManager.Instance.RestSiteSynchronizer.GetLocalOptions().Count == 0)
-            {
-                restSiteRoom.Call(NRestSiteRoom.MethodName.ShowProceedButton);
-                ActiveScreenContext.Instance.Update();
-                return true;
-            }
-        }
-
-        return false;
+        // The native button runs ChooseLocalOption once, then AfterSelectingOption
+        // when the selection actually finishes (including slow Mend/Smith choices).
+        // A short HTTP wait must not take ownership of restoring travel or Proceed.
+        var button = (currentScreen as NRestSiteRoom)?.GetButtonForOption(options[request.option_index.Value]);
+        if (button == null || !button.IsVisibleInTree() || !button.IsEnabled)
+            throw new ApiException(409, "invalid_action", "Rest option button is not ready.");
+        button.ForceClick();
+        await WaitForNextFrameAsync();
+        return new ActionResponsePayload { action = "choose_rest_option", status = "pending", stable = false };
     }
 
     private static async Task<ActionResponsePayload> ExecuteOpenShopInventoryAsync()
@@ -2187,6 +2129,40 @@ internal static class GameActionService
         };
     }
 
+    // A local-only purchase skips MerchantEntryPurchasedMessage. With removal, peers
+    // then receive a deck choice for an entry they never began and their choice IDs drift.
+    private static Task<bool> PurchaseAtShop(MerchantInventory inventory, MerchantEntry entry)
+    {
+        var sync = RunManager.Instance.MerchantSynchronizer;
+        if (sync == null || !MatchesMerchant(sync, inventory, entry))
+            throw new ApiException(409, "stale_shop", "Merchant changed. Refresh the shop before purchasing.");
+
+        return PurchaseAndHoldTravelAsync(sync, entry);
+    }
+
+    private static bool MatchesMerchant(MerchantSynchronizer sync, MerchantInventory inventory, MerchantEntry entry) =>
+        entry.Id.HasValue && ReferenceEquals(entry.Player, inventory.Player) &&
+        ReferenceEquals(sync.GetLocalInventory(), inventory);
+
+    private static async Task<bool> PurchaseAndHoldTravelAsync(MerchantSynchronizer sync, MerchantEntry entry)
+    {
+        // Mirror NMerchantSlot.OnSelected. The native synchronizer handles the vote hold,
+        // purchase lock, network notification and local settlement together.
+        var map = NMapScreen.Instance;
+        bool restoreTravel = map?.IsTravelEnabled == true;
+        try
+        {
+            map?.SetTravelEnabled(false);
+            return await sync.PurchaseLocalEntry(entry);
+        }
+        finally
+        {
+            if (restoreTravel && map != null && GodotObject.IsInstanceValid(map) &&
+                ReferenceEquals(NMapScreen.Instance, map) && !map.IsTraveling)
+                map.SetTravelEnabled(true);
+        }
+    }
+
     private static async Task<ActionResponsePayload> ExecuteBuyCardAsync(ActionRequest request)
     {
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
@@ -2239,7 +2215,7 @@ internal static class GameActionService
 
         var previousGold = inventory.Player.Gold;
         var previousCardId = entry.CreationResult?.Card.Id.Entry;
-        var success = await entry.OnTryPurchaseUnsynchronized(inventory);
+        var success = await PurchaseAtShop(inventory, entry);
         if (!success)
         {
             throw new ApiException(409, "invalid_action", "Card purchase failed in the current state.", new
@@ -2312,7 +2288,7 @@ internal static class GameActionService
 
         var previousGold = inventory.Player.Gold;
         var previousRelicId = entry.Model?.Id.Entry;
-        ObserveBackgroundResult(entry.OnTryPurchaseUnsynchronized(inventory), "buy_relic");
+        ObserveBackgroundResult(PurchaseAtShop(inventory, entry), "buy_relic");
         var stable = await WaitForMerchantRelicPurchaseAsync(inventory.Player, entry, previousGold, previousRelicId, TimeSpan.FromSeconds(10));
         return new ActionResponsePayload
         {
@@ -2376,7 +2352,7 @@ internal static class GameActionService
 
         var previousGold = inventory.Player.Gold;
         var previousPotionId = entry.Model?.Id.Entry;
-        var success = await entry.OnTryPurchaseUnsynchronized(inventory);
+        var success = await PurchaseAtShop(inventory, entry);
         if (!success)
         {
             throw new ApiException(409, "invalid_action", "Potion purchase failed in the current state.", new
@@ -2427,7 +2403,7 @@ internal static class GameActionService
 
         // Fire-and-forget: merchant card removal opens deck selection and blocks
         // until the player confirms a card. Do not await the full task here.
-        ObserveBackgroundResult(entry.OnTryPurchaseUnsynchronized(inventory), "remove_card_at_shop");
+        ObserveBackgroundResult(PurchaseAtShop(inventory, entry), "remove_card_at_shop");
         var stable = await WaitForShopCardRemovalTransitionAsync(TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload

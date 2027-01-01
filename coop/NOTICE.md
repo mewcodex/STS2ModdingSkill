@@ -36,3 +36,7 @@ QuickSL is optional and is not included in this package.
 Co-op edition 0.5.0 adds a persistent console, guarded manual sequences with
 visible-hand receipts, and optional local handoff at the next act entrance.
 The controller and native checks are in client/, src/ and tests/.
+
+Co-op edition 0.5.1 routes purchases and card removal through the native
+multiplayer merchant synchronizer. The client detects older shop interfaces.
+Campfire actions use the native option buttons and support teammate targeting.

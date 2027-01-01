@@ -151,6 +151,40 @@ Check(((int[])Call("GetTargetablePlayerIndices",cs,mine,false)!).SequenceEqual([
 Check(((int[])Call("GetTargetablePlayerIndices",cs,mine,true)!).SequenceEqual([0,1]),"AnyPlayer includes self");
 Check(Call("ResolvePlayerTarget",cs,0)==source && Call("ResolvePlayerTarget",cs,2)==null,"preserve run seat, skip dead target");
 Check((int?)Call("Seat",rs,ally)==1 && Call("Seat",rs,victim)==null,"slot mapping excludes monsters");
+// Godot cctors need the engine. Check the public target and button contracts
+// without constructing any live nodes in this managed-only probe.
+var site = T("Nodes.Rooms.NRestSiteRoom");
+var avatar = T("Nodes.RestSite.NRestSiteCharacter");
+Check(site.GetField("characterAnims")!.FieldType.GenericTypeArguments.Single() == avatar &&
+    avatar.GetProperty("Player")!.PropertyType == mine.GetType(), "native rest avatars expose player identity");
+Check(site.GetMethod("GetButtonForOption")!.ReturnType.GetMethod("ForceClick") != null,
+    "native rest button can drive post-selection UI");
+
+// A client must use the inventory of its current seat, even when the host has
+// an identically numbered entry or the shop was left and later re-entered.
+var merchant = Empty("Multiplayer.Game.MerchantSynchronizer");
+var myShop = Empty("Entities.Merchant.MerchantInventory");
+var hostShop = Empty("Entities.Merchant.MerchantInventory");
+var previousShop = Empty("Entities.Merchant.MerchantInventory");
+Field(myShop,"<Player>k__BackingField",mine);
+Field(previousShop,"<Player>k__BackingField",mine);
+Field(hostShop,"<Player>k__BackingField",host);
+Field(merchant, "_runState", rs);
+Field(merchant, "_inventories", ListOf("Entities.Merchant.MerchantInventory",hostShop,myShop));
+var actions = bridge.GetType("STS2AIAgent.Game.GameActionService",true)!;
+var matchMerchant = actions.GetMethod("MatchesMerchant", BindingFlags.Static|BindingFlags.NonPublic)!;
+bool Matches(object shop, object item) => (bool)matchMerchant.Invoke(null,[merchant,shop,item])!;
+foreach (var kind in new[]{"Card","Relic","Potion","CardRemoval"})
+{
+    var entry = Empty("Entities.Merchant.Merchant" + kind + "Entry");
+    Field(entry,"_player",mine);
+    Check(!Matches(myShop,entry), $"{kind}: unregistered entry cannot be submitted");
+    entry.GetType().GetProperty("Id")!.SetValue(entry,1u);
+    Check(Matches(myShop,entry) && !Matches(previousShop,entry), $"{kind}: live local inventory only");
+    Field(entry,"_player",host);
+    Check(!Matches(myShop,entry) && !Matches(hostShop,entry), $"{kind}: neither another player nor their inventory");
+}
+
 localId.SetValue(null,11UL);
 Check(Call("GetLocalPlayer",cs)==host,"native local seat 0 as host");
 

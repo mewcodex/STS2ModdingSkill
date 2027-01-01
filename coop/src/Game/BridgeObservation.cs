@@ -226,11 +226,19 @@ internal static partial class GameStateService
             frame.screen = "TARGET_SELECTION";
             raw["decision"] = "choose_target";
             var targets = BridgeTargetCandidates(targeting);
-            raw["targets"] = targets.Select((n, i) => new { target_index = i, player_slot = Seat(run, n.Entity), id = n.Entity.ModelId.ToString(), hp = n.Entity.CurrentHp }).ToArray();
+            frame.Identities.Add(targeting);
+            raw["targets"] = targets.Select((n, i) => new {
+                target_index = i, player_slot = Seat(run, n.Entity), id = n.Entity.ModelId.ToString(),
+                hp = n.Entity.CurrentHp, max_hp = n.Entity.MaxHp
+            }).ToArray();
             for (int i = 0; i < targets.Length; i++)
             {
-                frame.Identities.Add(targets[i]);
-                frame.Add("choose_target", "bridge_choose_target", new { target_index = i }, option: i);
+                var target = targets[i];
+                frame.Identities.Add(target.Node);
+                if (Seat(run, target.Entity) is int slot)
+                    frame.Add("choose_target", "bridge_choose_target", new { target_index = i, player_slot = slot }, option: i);
+                else
+                    frame.Add("choose_target", "bridge_choose_target", new { target_index = i }, option: i);
             }
             frame.Add("cancel_target", "bridge_cancel_target");
             frame.reason = "decision_available";
@@ -455,6 +463,7 @@ internal static partial class GameStateService
         {
             var shop = BuildShopPayload(screen)!;
             raw["decision"] = "shop";
+            raw["merchant_sync"] = true;
             var entries = GetMerchantCardEntries(screen).ToList();
             raw["cards"] = shop.cards.Select(c => {
                 var card = entries[c.index].CreationResult?.Card;
@@ -538,10 +547,27 @@ internal static partial class GameStateService
         return frame;
     }
 
-    internal static NCreature[] BridgeTargetCandidates(NTargetManager picker) =>
-        NCombatRoom.Instance?.CreatureNodes
+    // Mend uses campfire avatars. Their on-screen order can differ from run seats.
+    // Use the same native candidate list for the offer and its guarded execution.
+    internal readonly record struct PickerTarget(Godot.Node Node, Creature Entity);
+
+    internal static PickerTarget[] BridgeTargetCandidates(NTargetManager picker)
+    {
+        if (NRestSiteRoom.Instance is { } room && room.IsVisibleInTree() &&
+            RunManager.Instance.DebugOnlyGetState() is { } run)
+        {
+            return room.characterAnims
+                .Where(n => Godot.GodotObject.IsInstanceValid(n) && n.IsVisibleInTree() &&
+                    n.Player != null && picker.AllowedToTargetNode(n) && Seat(run, n.Player.Creature) != null)
+                .Select(n => new PickerTarget(n, n.Player.Creature))
+                .OrderBy(t => Seat(run, t.Entity))
+                .ToArray();
+        }
+        return NCombatRoom.Instance?.CreatureNodes
             .Where(n => n.IsVisibleInTree() && n.Entity.IsHittable && picker.AllowedToTargetNode(n))
+            .Select(n => new PickerTarget(n, n.Entity))
             .ToArray() ?? [];
+    }
 
     private static CardSelectorPrefs? BridgeGridPrefs(NCardGridSelectionScreen screen) =>
         screen.GetType().GetField("_prefs", BindingFlags.Instance | BindingFlags.NonPublic)

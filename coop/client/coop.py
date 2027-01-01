@@ -88,7 +88,11 @@ def act(api, stamp, choice, spend=False, logger=None, *, observed=None):
     option = next((o for o in f["options"] if o["id"] == choice), None)
     if option is None:
         raise ValueError("unknown_choice")
-    if option.get("spends_tag_team", bool(consumption(f.get("raw") or {}, option["command"]))) and not spend:
+    raw = f.get("raw") or {}
+    if (raw.get("decision") == "shop" and raw.get("merchant_sync") is not True
+            and option["command"]["action"] in ("buy_card", "buy_relic", "buy_potion", "remove_card")):
+        raise ValueError("商店缺少联机同步，请在原版界面购买或删牌。下次启动使用 0.5.1 或更新的联机桥。")
+    if option.get("spends_tag_team", bool(consumption(raw, option["command"]))) and not spend:
         raise ValueError("tag_team_reserved: use --spend-tag only after checking other attackers")
     control = {k: obs["control"][k] for k in ("session", "revision")}
     api.call("arm", {**control, "steps": 1})

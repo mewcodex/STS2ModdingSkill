@@ -192,6 +192,8 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
                 lines.append(f'{a["slot"]}{"我" if a["self"] else "友"} {a.get("name","")} {a.get("character")} {"已准备" if a["ready"] else ""}')
         if p:
             lines.append(stats(p) + " 金" + str(p.get("gold", "?")))
+        if r.get("decision") == "shop" and r.get("merchant_sync") is not True:
+            lines.append("旧联机桥缺少商店同步，购买和删牌请点原版界面。")
         if r.get("card_removal_cost") is not None:
             lines.append("删牌 " + str(r["card_removal_cost"]))
         for k in ("cards", "options", "bundles", "choices", "map_votes", "event_votes", "relic_votes",
@@ -209,6 +211,8 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
                     desc = f'{a["row"]},{a["col"]} {a["type"]}' + ("*" if a.get("marked") else "")
                 elif lean and k == "rewards":
                     desc = f'{a["reward_type"]} {a.get("description","")}' + ("" if a.get("claimable") else "!")
+                elif k == "targets" and a.get("player_slot") is not None:
+                    desc = f'席{a["player_slot"]} {name(a)} {a.get("hp","?")}/{a.get("max_hp","?")}'
                 elif lean and k == "map_votes":
                     desc = f'席{a["slot"]} ' + ("未投" if a.get("row") is None else f'{a["row"]},{a["col"]}')
                 elif k == "options":

@@ -723,7 +723,7 @@ internal static partial class GameStateService
 
     public static bool CanChooseRestOption(IScreenContext? currentScreen)
     {
-        if (currentScreen is not NRestSiteRoom)
+        if (currentScreen is not NRestSiteRoom room)
         {
             return false;
         }
@@ -731,7 +731,8 @@ internal static partial class GameStateService
         try
         {
             var options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions();
-            return options != null && options.Any(o => o.IsEnabled);
+            return options != null && options.Any(o => o.IsEnabled &&
+                room.GetButtonForOption(o) is { IsEnabled: true } button && button.IsVisibleInTree());
         }
         catch
         {
@@ -3113,7 +3114,8 @@ internal static partial class GameStateService
                     option_id = opt.OptionId ?? "unknown",
                     title = opt.Title?.GetFormattedText() ?? "",
                     description = opt.Description?.GetFormattedText() ?? "",
-                    is_enabled = opt.IsEnabled
+                    is_enabled = opt.IsEnabled && currentScreen is NRestSiteRoom room &&
+                        room.GetButtonForOption(opt) is { IsEnabled: true } button && button.IsVisibleInTree()
                 }).ToArray()
             };
         }
