@@ -55,7 +55,9 @@
 
 默认标准单人 A10、全解锁。严格无 SL 时去掉 `-AllowTacticalReload`。模组角色把 `SILENT` 换成内部 ID，加 `-ModDir @('./addons/dependency','./addons/character')`，只传入可信的依赖和模组目录。启动器须能在 Steam 库所在分区建立硬链接和目录联接。
 
-等 `client/trial.log` 显示 `Started ascension=10`，按选定模式**只开一个**操作终端。轻量 Director 的首位 Player 执行下行。后续由 Director 按回执交接，不能重用首段命令。
+单人新局默认由游戏生成 12 位种子，第一幕按原版已发现全部区域的档案抽取，旺购历史积分为 0。复现时在新副本用同一角色、版本、模组和设置，加 `-Seed 'AB12CD34EF56'` 并替换成实际种子。仅重演旧接口时按原记录加 `-LegacyDefaultActs`（固定默认幕序）或 `-LegacyFirstVisit`（空档优先未见区域）。续局不传种子或选幕参数。见[种子和第一幕](sts2-play/references/runtime.md#种子和第一幕)。
+
+等启动器打印已核对的种子和 PID，且 `client/trial.log` 显示 `Started ascension=10`，按选定模式**只开一个**操作终端。轻量 Director 的首位 Player 执行下行。后续由 Director 按回执交接，不能重用首段命令。
 
 ~~~powershell
 python -X utf8 -B STS2-ActRelay/relay.py --client client --act 1 --director lean
@@ -63,6 +65,6 @@ python -X utf8 -B STS2-ActRelay/relay.py --client client --act 1 --director lean
 
 独自游玩改用 `python -X utf8 -B client/quick.py --loop --lean`。两种入口都可加 `--reward-text` 查看奖励牌文。结算按[收尾流程](STS2-ActRelay/README.md#交接恢复和终局)核对原生战绩。单人实例上限 150 分钟，提前停止或续局见[恢复与退出](sts2-play/references/runtime.md#恢复与退出)。
 
-本包适配单人桥接 **0.2.37** 和联机桥接 **0.5.0**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
+本包适配单人桥接 **0.2.38** 和联机桥接 **0.5.0**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
 
 [高级选项与构建](docs/single-player.md) · [回放制作](sts2-play/references/replay.md) · [来源说明](NOTICE.md) · [许可](LICENSE)

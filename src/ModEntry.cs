@@ -32,6 +32,7 @@ public static class ModEntry
         {
             while (MegaCrit.Sts2.Core.Nodes.NGame.Instance?.MainMenu?.IsNodeReady() != true)
                 await tree.ToSignal(tree, Godot.SceneTree.SignalName.ProcessFrame);
+            SeededOpening.Prepare(resume);
             MegaCrit.Sts2.Core.Saves.SaveManager.Instance.SetFtuesEnabled(false);
             MegaCrit.Sts2.Core.Saves.SaveManager.Instance.PrefsSave.FastMode = MegaCrit.Sts2.Core.Settings.FastModeType.Fast;
             Godot.Engine.TimeScale = 5; Godot.Engine.MaxFps = 60;
@@ -48,15 +49,20 @@ public static class ModEntry
             Log.Info("[FullRunA10] Characters: " + string.Join(", ", available.Select(x => x.Id.Entry)));
             var character = available.SingleOrDefault(x => string.Equals(x.Id.Entry, id, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException("Character unavailable. Check character ID and dependencies.");
+            var seed = SeededOpening.NewSeed(Godot.OS.GetCmdlineArgs());
+            var acts = SeededOpening.SelectActs(seed);
             var player = MegaCrit.Sts2.Core.Entities.Players.Player.CreateForNewRun(
                 character, MegaCrit.Sts2.Core.Unlocks.UnlockState.all, 1);
-            var seed = Godot.OS.GetCmdlineArgs().First(s => s.StartsWith("--fullrun-seed=")).Split('=', 2)[1];
             Log.Info($"[FullRunA10] Starting standard A10 from Neow, seed={seed}.");
             var run = await MegaCrit.Sts2.Core.Nodes.NGame.Instance.StartNewSingleplayerRun(
-                player, true, MegaCrit.Sts2.Core.Models.ActModel.GetDefaultList(), [],
+                player, true, acts, [],
                 seed, MegaCrit.Sts2.Core.Runs.GameMode.Standard, false, ascensionLevel: 10);
             Log.Info($"[FullRunA10] Started ascension={run.AscensionLevel}.");
         }
-        catch (Exception error) { Log.Error($"[FullRunA10] {error}"); }
+        catch (Exception error)
+        {
+            Log.Error($"[FullRunA10] {error}");
+            if (Environment.GetEnvironmentVariable("STS2_PLAY_START_ID") != null) tree.Quit(1);
+        }
     }
 }

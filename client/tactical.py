@@ -180,9 +180,20 @@ def archive(root, pid, launch, expected):
         (dest/(name+".sha256")).write_text(req[name],encoding="ascii")
     if req["relay"]:
         (dest/"relay-at-stop.json").write_bytes((root/".relay.json").read_bytes())
-    for name in ("trial.log","stdout.log","stderr.log","pid.txt",OWNER,REQUEST):
-        if (root/name).exists():
-            (root/name).rename(dest/name)
+    for name in ("stdout.log","stderr.log","trial.log","pid.txt",OWNER,REQUEST):
+        if not (root/name).exists():
+            continue
+        # PowerShell may briefly hold a redirected log after the game process exits.
+        # Never retry verification, game actions or an identity-file error.
+        for attempt in range(31):
+            try:
+                (root/name).rename(dest/name)
+                break
+            except PermissionError as exc:
+                if (not name.endswith(".log") or getattr(exc, "winerror", None) != 32
+                        or attempt == 30):
+                    raise
+                time.sleep(.1)
     return dest
 
 

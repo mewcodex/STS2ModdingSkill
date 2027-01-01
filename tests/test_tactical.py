@@ -284,6 +284,37 @@ class Tactical(unittest.TestCase):
         with self.assertRaises(ValueError):
             tactical.verify(self.root,self.pid,self.launch)
 
+    def test_archive_retries_only_a_short_log_sharing_violation(self):
+        req=self.request()
+        tactical.publish(self.root,req)
+        _,digest=tactical.verify(self.root,self.pid,self.launch)
+        (self.root/"stdout.log").write_bytes(b"captured")
+        rename=os.rename
+        calls=[]
+        def flaky(src,dst,*args,**kwargs):
+            calls.append(Path(src).name)
+            if Path(src).name=="stdout.log" and calls.count("stdout.log")<3:
+                err=PermissionError()
+                err.winerror=32
+                raise err
+            return rename(src,dst,*args,**kwargs)
+        with patch("os.rename",side_effect=flaky),patch("tactical.time.sleep") as wait:
+            dest=tactical.archive(self.root,self.pid,self.launch,digest)
+        self.assertEqual(wait.call_count,2)
+        self.assertEqual((dest/"stdout.log").read_bytes(),b"captured")
+        self.assertEqual(calls.count(tactical.REQUEST),1)
+
+    def test_archive_does_not_retry_owner_or_permission_errors(self):
+        req=self.request()
+        tactical.publish(self.root,req)
+        _,digest=tactical.verify(self.root,self.pid,self.launch)
+        err=PermissionError()
+        err.winerror=32
+        with patch("os.rename",side_effect=err),patch("tactical.time.sleep") as wait:
+            with self.assertRaises(PermissionError):
+                tactical.archive(self.root,self.pid,self.launch,digest)
+        wait.assert_not_called()
+
     def test_archive_and_public_postcondition(self):
         req=self.request()
         tactical.publish(self.root,req)
