@@ -142,10 +142,12 @@ def brief(command):
     return command["action"], command.get("args", {})
 
 
-def log(frame, command, status, observed_at, submitted):
+def log(frame, command, status, observed_at, submitted, automatic=False):
     item = {"observed_at": observed_at, "time": submitted, "ack_at": time.time(),
             "screen": frame["screen"], "raw": frame.get("raw"), "options": frame["options"],
             "action": command, "status": status}
+    if automatic:
+        item["automatic"] = True
     with HERE.joinpath("manual-trajectory.jsonl").open("a", encoding="utf-8") as out:
         print(json.dumps(item, ensure_ascii=False), file=out)
 
@@ -160,9 +162,9 @@ def apply(obs, option):
     try:
         ack = request("/action", {**control, "option_id": option["id"], "request_id": uuid.uuid4().hex})
     except Exception as error:
-        log(obs["frame"], option["command"], str(error), observed_at, submitted)
+        log(obs["frame"], option["command"], str(error), observed_at, submitted, obs.get("_automatic"))
         raise
-    log(obs["frame"], option["command"], ack["status"], observed_at, submitted)
+    log(obs["frame"], option["command"], ack["status"], observed_at, submitted, obs.get("_automatic"))
     # After a completed action the first observation starts the next stability
     # check. Preserve the original delay for pending and rate-limited clients.
     if (ack["status"] != "completed" or option["command"].get("action") == "end_turn"

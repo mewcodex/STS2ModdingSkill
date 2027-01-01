@@ -54,18 +54,25 @@ class Relay:
         self.start = None
         self.announced = set()
 
+    def projection(self, obs):
+        raw = obs["frame"].get("raw") or {}
+        act = (raw.get("context") or {}).get("act")
+        if self.start is None or act not in (2, 3) or self.start >= act or not entrance(obs):
+            return None
+        # Count only our own text. This is not the model's remaining context.
+        projected = self.used + self.used // (act - self.start)
+        return projected if projected >= self.budget else None
+
     def hint(self, obs):
         raw = obs["frame"].get("raw") or {}
         act = (raw.get("context") or {}).get("act")
         if self.start is None and act in (1, 2, 3):
             self.start = act
-        point = entrance(obs)
-        if not point or self.start >= act or act in self.announced:
+        if act in self.announced or not entrance(obs) or self.start >= act:
             return ""
         self.announced.add(act)
-        # Count only our own text. This is not the model's remaining context.
-        projected = self.used + self.used // (act - self.start)
-        if projected < self.budget:
+        projected = self.projection(obs)
+        if projected is None:
             return ""
         return (f"换幕前核对上下文。本段终端约{self.used}字，按已过幕均值再打一幕约{projected}字。"
                 "默认留任。宿主余量不足且获准换人时才用 handoff 计划。")

@@ -40,3 +40,6 @@ The controller and native checks are in client/, src/ and tests/.
 Co-op edition 0.5.1 routes purchases and card removal through the native
 multiplayer merchant synchronizer. The client detects older shop interfaces.
 Campfire actions use the native option buttons and support teammate targeting.
+
+Co-op edition 0.5.2 adds an explicit same-run rejoin command, bounded local
+navigation, merchant potion targeting and seat-based campfire healing.

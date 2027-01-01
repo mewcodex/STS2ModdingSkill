@@ -2976,7 +2976,9 @@ internal static class GameActionService
                 option_index = request.option_index
             });
 
-        var target = ResolvePotionTarget(request, combatState, potion);
+        // Mirrors NPotionHolder when the native target is a merchant button.
+        var target = potion.TargetType == TargetType.TargetedNoCreature && potion is MegaCrit.Sts2.Core.Models.Potions.FoulPotion
+            ? null : ResolvePotionTarget(request, combatState, potion);
         potion.EnqueueManualUse(target);
         var stable = await WaitForPotionUseTransitionAsync(player, request.option_index.Value, potion, TimeSpan.FromSeconds(10));
 

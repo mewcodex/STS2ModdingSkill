@@ -913,6 +913,49 @@ def navigation(frame, token, count=1):
     return one(frame, "select_map_node", row=row, col=col)
 
 
+def no_choice(obs):
+    """Automatic subset of next/map. Never auto-close a shop or confirm an unfinished event."""
+    f, c = obs["frame"], obs["control"]
+    r, opts = f.get("raw") or {}, f.get("options") or []
+    ctx = r.get("context") or {}
+    if (not normal(obs) or f.get("reason") != "decision_available" or not c.get("session")
+            or c.get("busy") is not False or c.get("armed") is not False or c.get("counter_flashing")
+            or (obs.get("operation_timing") or {}).get("in_flight")
+            or type(ctx.get("act")) is not int or type(ctx.get("floor")) is not int
+            or len(opts) != 1 or opts[0].get("id") != "choice-0" or not r.get("player")
+            or any(r.get(k) for k in ("rewards", "blocked_potion", "targets", "treasure_relics",
+                                      "bundles", "alternatives", "cards", "panels", "team"))):
+        return None
+    screen, cmd = f["screen"], opts[0]["command"]
+    args = cmd.get("args")
+    token = "next"
+    if screen == "MAP" and r.get("decision") == "map_select" and cmd["action"] == "select_map_node":
+        nodes = r.get("choices") or []
+        if len(nodes) != 1 or r.get("options"):
+            return None
+        n = nodes[0]
+        if (not isinstance(args, dict) or not all(type(n.get(k)) is type(args.get(k)) is int
+                and args[k] == n[k] >= 0 for k in ("row", "col"))
+                or ctx["floor"] == 0 and (n["row"] != 0 or n.get("type") != "Ancient")):
+            return None
+        token = f'map:{n["row"]}:{n["col"]}' + ("*" if n.get("marked") else "")
+        label = f'{token} {n.get("type","")}'
+    elif (screen == "EVENT" and r.get("event_finished") is True and cmd["action"] == "choose_option"
+          and args == {"option_index": 0} and type(args["option_index"]) is int and not r.get("choices")):
+        label = "事件结束"
+    elif (r.get("decision") == "navigation" and args == {} and not r.get("options") and not r.get("choices")
+          and (screen, cmd["action"]) in {("REWARD", "ui_proceed_rewards"),
+                                          ("REST", "ui_proceed"), ("CHEST", "ui_proceed")}):
+        label = {"REWARD": "空奖励页", "REST": "离开火堆", "CHEST": "离开宝箱"}[screen]
+    else:
+        return None
+    try:
+        if navigation(f, token) == "0":
+            return token, f'A{ctx["act"]}F{ctx["floor"]} {label}'
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+
+
 def pass_card(first, frame):
     """Only for the single ordinary card reward left after an explicit skip."""
     a, b = first["raw"], frame["raw"]

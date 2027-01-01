@@ -586,6 +586,7 @@ internal static partial class GameStateService
             var evt = BuildEventPayload(screen)!;
             raw["decision"] = "event_choice";
             raw["event_name"] = evt.event_id;
+            raw["event_finished"] = evt.is_finished;
             var body = BridgeEventText(screen as NEventRoom, evt.description);
             if (!string.IsNullOrWhiteSpace(body)) raw["event_text"] = body;
             raw["options"] = evt.options;
@@ -701,35 +702,58 @@ internal static partial class GameStateService
                         frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
             raw["decision"] = "navigation";
         }
-        // The merchant is a UI target. Native Foul Potion use takes a null creature.
-        // Append after navigation to preserve the indices of existing choices.
-        if (!CombatManager.Instance.IsInProgress && frame.options.Count > 0 &&
-            screen is NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant &&
-            !RunManager.Instance.IsPotionUseLocked && run.CurrentRoom is { } merchantRoom)
-        {
-            foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
-            {
-                if (potion is not FoulPotion || potion.TargetType != TargetType.TargetedNoCreature ||
-                    !CanUsePotionAtIndex(screen, combat, run, i)) continue;
-                var (button, context) = FoulPotion.GetFoulPotionMerchantTarget(merchantRoom);
-                if (button == null || !button.IsVisibleInTree() || !ReferenceEquals(context, screen)) continue;
-                frame.Identities.Add(button);
-                frame.Add("throw_at_merchant", "use_potion", new { potion_index = i }, option: i);
-            }
-        }
-        // Closing the inventory returns to the room. Keep Proceed and potion
-        // indices stable, then offer the still-visible merchant interaction.
-        if (screen is NMerchantRoom closedShop && ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom)
-            && !CombatManager.Instance.IsInProgress && frame.options.Any(o => o.Native.action == "proceed")
-            && CanOpenShopInventory(screen) && closedShop.MerchantButton is { IsEnabled: true, IsLocalPlayerDead: false } merchant
-            && merchant.IsVisibleInTree() && !merchant.IsQueuedForDeletion())
-        {
-            frame.Identities.Add(merchant);
-            frame.Add("ui_open_shop", "open_shop_inventory");
-        }
+        OfferMerchantActions(frame, screen, run, combat, player);
         if (frame.options.Count > 0) frame.reason = "decision_available";
         else if (frame.reason == "waiting_for_game") frame.reason = "waiting_or_unsupported_screen";
         return frame;
+    }
+
+    // No creature is selected for the out-of-combat throw. A shop overlay, a hidden
+    // event merchant or a just-started fight cannot serve as the previous target.
+    private static MegaCrit.Sts2.Core.Nodes.Rooms.NMerchantButton? MerchantTarget(
+        IScreenContext? screen, RunState run)
+    {
+        if (CombatManager.Instance.IsInProgress
+            || run.CurrentRoom is not { } room || screen is not (NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant))
+            return null;
+        var (button, context) = MegaCrit.Sts2.Core.Models.Potions.FoulPotion.GetFoulPotionMerchantTarget(room);
+        return ReferenceEquals(context, screen) && Godot.GodotObject.IsInstanceValid(button)
+            && button is { IsEnabled: true, IsLocalPlayerDead: false } && button.IsVisibleInTree()
+            && !button.IsQueuedForDeletion() ? button : null;
+    }
+
+    private static void OfferMerchantActions(BridgeFrame frame, IScreenContext? screen,
+        RunState run, CombatState? combat, MegaCrit.Sts2.Core.Entities.Players.Player player)
+    {
+        if (screen is not (NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant)) return;
+        // The potion can already be out of the queue while a dialogue plays.
+        // The fake merchant disables its button first and sets StartedFight afterwards.
+        if (CombatManager.Instance.IsInProgress
+            || (screen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant fake &&
+                (fake.MerchantButton is not { IsEnabled: true } ||
+                 run.CurrentRoom is MegaCrit.Sts2.Core.Rooms.EventRoom {
+                    LocalMutableEvent: MegaCrit.Sts2.Core.Models.Events.FakeMerchant { StartedFight: true } }))
+            || RunManager.Instance.ActionExecutor.CurrentlyRunningAction is MegaCrit.Sts2.Core.GameActions.UsePotionAction
+            || player.PotionSlots.Any(p => p is MegaCrit.Sts2.Core.Models.Potions.FoulPotion { IsQueued: true }))
+        {
+            frame.options.Clear();
+            frame.reason = "waiting_for_action_queue";
+            return;
+        }
+        if (frame.options.Count == 0 || MerchantTarget(screen, run) is not { } button) return;
+        var kind = screen is NMerchantRoom ? "real" : "fake";
+        frame.Identities.Add(button);
+        for (int i = 0; i < player.PotionSlots.Count; ++i)
+        {
+            if (player.PotionSlots[i] is not MegaCrit.Sts2.Core.Models.Potions.FoulPotion potion
+                || potion.TargetType != TargetType.TargetedNoCreature || !CanUsePotionAtIndex(screen, combat, run, i))
+                continue;
+            frame.Identities.Add(potion);
+            frame.Add("throw_at_merchant", "use_potion", new { potion_index = i, merchant = kind }, option: i);
+        }
+        if (ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom) && CanOpenShopInventory(screen)
+            && frame.options.Any(o => o.Native.action == "proceed"))
+            frame.Add("ui_open_shop", "open_shop_inventory");
     }
 
     private static void AddPotionDiscards(BridgeFrame frame, RunState run, Player player)

@@ -742,6 +742,10 @@ internal static partial class GameStateService
 
     public static bool CanOpenShopInventory(IScreenContext? currentScreen)
     {
+        if (currentScreen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant fake)
+            return fake.Inventory is { IsOpen: false }
+                && fake.MerchantButton is { IsEnabled: true, IsLocalPlayerDead: false } button
+                && button.IsVisibleInTree() && !button.IsQueuedForDeletion();
         var room = GetMerchantRoom(currentScreen);
         return room != null && room.Inventory != null && !room.Inventory.IsOpen && currentScreen is NMerchantRoom;
     }
@@ -965,6 +969,11 @@ internal static partial class GameStateService
         {
             return false;
         }
+
+        if (player.PotionSlots[optionIndex] is MegaCrit.Sts2.Core.Models.Potions.FoulPotion
+            { TargetType: TargetType.TargetedNoCreature } && (runState == null || RunManager.Instance.IsPotionUseLocked
+                || MerchantTarget(currentScreen, runState) == null))
+            return false;
 
         return IsPotionUsable(currentScreen, combatState, player, player.PotionSlots[optionIndex]);
     }

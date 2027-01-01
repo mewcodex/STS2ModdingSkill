@@ -80,11 +80,13 @@ internal static partial class GameStateService
         var local = LocalContext.GetMe(run.Players);
         if (local == null || !run.Players.Contains(local))
             return new BridgeFrame { reason = "local_seat_unavailable" };
+        RememberClientRun(run);
         if (CombatManager.Instance.IsInProgress &&
             (CombatManager.Instance.DebugOnlyGetState() is not { } current ||
              LocalContext.GetMe(current.Players) != local))
             return new BridgeFrame { reason = "waiting_for_synced_seat" };
         var frame = BuildLocalFrame();
+        if (frame.reason == "run_finished") ForgetClientRun();
         if (frame.raw != null) AddTeam(frame, run, local, CombatManager.Instance.DebugOnlyGetState());
         return frame;
     }
@@ -226,10 +228,17 @@ internal static partial class GameStateService
             frame.screen = "TARGET_SELECTION";
             raw["decision"] = "choose_target";
             var targets = BridgeTargetCandidates(targeting);
+            // A mod may also open an unrelated picker in a rest room. Only name
+            // Mend when the native filter belongs to the actual Mend option.
+            var mend = run.CurrentRoom is MegaCrit.Sts2.Core.Rooms.RestSiteRoom &&
+                typeof(NTargetManager).GetField("_nodeFilter", BindingFlags.NonPublic | BindingFlags.Instance)
+                    ?.GetValue(targeting) is Delegate { Target: MegaCrit.Sts2.Core.Entities.RestSite.MendRestSiteOption };
+            if (mend) raw["target_kind"] = "mend";
             frame.Identities.Add(targeting);
             raw["targets"] = targets.Select((n, i) => new {
                 target_index = i, player_slot = Seat(run, n.Entity), id = n.Entity.ModelId.ToString(),
-                hp = n.Entity.CurrentHp, max_hp = n.Entity.MaxHp
+                hp = n.Entity.CurrentHp, max_hp = n.Entity.MaxHp,
+                heal_preview = mend ? MendPreview(run, n.Entity) : null
             }).ToArray();
             for (int i = 0; i < targets.Length; i++)
             {
@@ -445,6 +454,7 @@ internal static partial class GameStateService
             var evt = BuildEventPayload(screen)!;
             raw["decision"] = "event_choice";
             raw["event_name"] = evt.event_id;
+            raw["event_finished"] = evt.is_finished;
             raw["options"] = evt.options;
             foreach (var o in evt.options.Where(o => !o.is_locked))
                 if (!(o.text_key.Contains("TEZCATARA", StringComparison.OrdinalIgnoreCase)
@@ -458,6 +468,7 @@ internal static partial class GameStateService
             raw["options"] = rest.options;
             foreach (var o in rest.options.Where(o => o.is_enabled))
                 frame.Add("choose_option", "choose_rest_option", new { option_index = o.index }, option: o.index);
+            if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
         }
         else if (GetMerchantInventoryScreen(screen)?.IsOpen == true)
         {
@@ -531,25 +542,92 @@ internal static partial class GameStateService
                 frame.Add("skip_relic", "coop_skip_relic");
             }
             else if (CanOpenShopInventory(screen) && !ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom))
+            {
                 frame.Add("ui_open_shop", "open_shop_inventory");
+                if (screen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant && CanProceed(screen))
+                    frame.Add("ui_proceed", "proceed");
+            }
             else if (CanProceed(screen)) frame.Add("ui_proceed", "proceed");
             // Preserve the existing navigation index. Only offer native, non-targeted
             // potions on an actionable reward screen, never on a modal or while waiting.
             if (rewards != null && frame.options.Count > 0 && !CombatManager.Instance.IsInProgress)
                 foreach (var (potion, i) in player.PotionSlots.Select((p, i) => (p, i)))
-                    if (potion != null && CanUsePotionAtIndex(screen, combat, run, i)
+                    if (potion != null && potion.TargetType != TargetType.TargetedNoCreature
+                        && CanUsePotionAtIndex(screen, combat, run, i)
                         && !PotionRequiresTarget(combat, potion))
                         frame.Add("use_potion", "use_potion", new { potion_index = i }, option: i);
             raw["decision"] = "navigation";
         }
+        OfferMerchantActions(frame, screen, run, combat, player);
         if (frame.options.Count > 0) frame.reason = "decision_available";
         else if (frame.reason == "waiting_for_game") frame.reason = "waiting_or_unsupported_screen";
         return frame;
     }
 
+    // No creature is selected for the out-of-combat throw. A shop overlay, a hidden
+    // event merchant or a just-started fight cannot serve as the previous target.
+    private static MegaCrit.Sts2.Core.Nodes.Rooms.NMerchantButton? MerchantTarget(
+        IScreenContext? screen, RunState run)
+    {
+        if (CombatManager.Instance.IsInProgress
+            || run.CurrentRoom is not { } room || screen is not (NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant))
+            return null;
+        var (button, context) = MegaCrit.Sts2.Core.Models.Potions.FoulPotion.GetFoulPotionMerchantTarget(room);
+        return ReferenceEquals(context, screen) && Godot.GodotObject.IsInstanceValid(button)
+            && button is { IsEnabled: true, IsLocalPlayerDead: false } && button.IsVisibleInTree()
+            && !button.IsQueuedForDeletion() ? button : null;
+    }
+
+    private static void OfferMerchantActions(BridgeFrame frame, IScreenContext? screen,
+        RunState run, CombatState? combat, MegaCrit.Sts2.Core.Entities.Players.Player player)
+    {
+        if (screen is not (NMerchantRoom or MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant)) return;
+        // The potion can already be out of the queue while a dialogue plays.
+        // The fake merchant disables its button first and sets StartedFight afterwards.
+        if (CombatManager.Instance.IsInProgress
+            || (screen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant fake &&
+                (fake.MerchantButton is not { IsEnabled: true } ||
+                 run.CurrentRoom is MegaCrit.Sts2.Core.Rooms.EventRoom {
+                    LocalMutableEvent: MegaCrit.Sts2.Core.Models.Events.FakeMerchant { StartedFight: true } }))
+            || RunManager.Instance.ActionExecutor.CurrentlyRunningAction is MegaCrit.Sts2.Core.GameActions.UsePotionAction
+            || player.PotionSlots.Any(p => p is MegaCrit.Sts2.Core.Models.Potions.FoulPotion { IsQueued: true }))
+        {
+            frame.options.Clear();
+            frame.reason = "waiting_for_action_queue";
+            return;
+        }
+        if (frame.options.Count == 0 || MerchantTarget(screen, run) is not { } button) return;
+        var kind = screen is NMerchantRoom ? "real" : "fake";
+        frame.Identities.Add(button);
+        for (int i = 0; i < player.PotionSlots.Count; ++i)
+        {
+            if (player.PotionSlots[i] is not MegaCrit.Sts2.Core.Models.Potions.FoulPotion potion
+                || potion.TargetType != TargetType.TargetedNoCreature || !CanUsePotionAtIndex(screen, combat, run, i))
+                continue;
+            frame.Identities.Add(potion);
+            frame.Add("throw_at_merchant", "use_potion", new { potion_index = i, merchant = kind }, option: i);
+        }
+        if (ReferenceEquals(BridgeShopExitRoom, run.CurrentRoom) && CanOpenShopInventory(screen)
+            && frame.options.Any(o => o.Native.action == "proceed"))
+            frame.Add("ui_open_shop", "open_shop_inventory");
+    }
+
     // Mend uses campfire avatars. Their on-screen order can differ from run seats.
     // Use the same native candidate list for the offer and its guarded execution.
     internal readonly record struct PickerTarget(Godot.Node Node, Creature Entity);
+
+    private static int? MendPreview(RunState run, Creature creature)
+    {
+        var ally = run.Players.FirstOrDefault(p => p.Creature == creature);
+        if (ally == null) return null;
+        try
+        {
+            var heal = MegaCrit.Sts2.Core.Entities.RestSite.MendRestSiteOption.GetHealAmount(ally);
+            // Match Creature.HealInternal / SetCurrentHpInternal. A mod can still heal more afterwards.
+            return (int)Math.Min(creature.CurrentHp + heal, creature.MaxHp) - creature.CurrentHp;
+        }
+        catch (Exception) { return null; } // Optional preview. Never replace a mod hook with a fixed percentage.
+    }
 
     internal static PickerTarget[] BridgeTargetCandidates(NTargetManager picker)
     {

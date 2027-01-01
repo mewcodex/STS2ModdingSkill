@@ -65,6 +65,8 @@ python -X utf8 -B STS2-ActRelay/relay.py --client client --act 1 --director lean
 
 独自游玩改用 `python -X utf8 -B client/quick.py --loop --lean`。两种入口都可加 `--reward-text` 查看奖励牌文。结算按[收尾流程](STS2-ActRelay/README.md#交接恢复和终局)核对原生战绩。单人实例上限 150 分钟，提前停止或续局见[恢复与退出](sts2-play/references/runtime.md#恢复与退出)。
 
-本包适配单人桥接 **0.2.38** 和联机桥接 **0.5.1**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
+常驻控制台默认跟进已结束的事件、空结算页和唯一地图点。要保留画面或指定停点，请提前 `auto off`。单次推进用 `go`，恢复跟进用 `auto on`。手选的路线、奖励、出牌、投药和治疗目标都以当前菜单为准。联机新命令见[回到原档](coop/README.md#回到原档)和[火堆愈合](coop/README.md#火堆愈合)。
+
+本包适配单人桥接 **0.2.39** 和联机桥接 **0.5.2**。更新请将完整包解压到新目录。保留在玩局的原副本，切勿转发存档、轨迹、日志或连接文件。
 
 [高级选项与构建](docs/single-player.md) · [回放制作](sts2-play/references/replay.md) · [来源说明](NOTICE.md) · [许可](LICENSE)

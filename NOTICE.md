@@ -21,4 +21,8 @@ tests are independently implemented; there is no Solver decision dependency.
 
 2026-12-15 playtest variant: isolated configurable A10 start/resume, multi-card selection and Crystal Sphere support.
 
+The single-player bridge now uses native seed generation, seeded act selection
+and a verified launch receipt for new games and native resumes. Version 0.2.39
+adds explicit merchant potion targets and bounded, logged navigation.
+
 The portable A10 kit includes the shop fix for relics that open nested card selections. The bridge source is under src/. Build instructions are in [the single-player guide](docs/single-player.md).

@@ -10,6 +10,24 @@ static void Check(bool ok, string what)
     Console.WriteLine($"PASS {what}");
 }
 
+var roster = new (ulong Id, string Character)[] { (10, "A"), (11, "A"), (12, "B"), (13, "C"), (14, "D"), (15, "E") };
+var previous = new RejoinGuard(14, 13, "ABC", "Standard", 10, roster);
+bool SameSave(ulong hostId = 14, ulong myId = 13, string seed = "ABC", string mode = "Standard",
+    int difficulty = 10, (ulong Id, string Character)[]? order = null) =>
+    previous.Matches(hostId, myId, seed, mode, difficulty, order ?? roster);
+Check(previous.IsHost(14) && !previous.IsHost(10) && SameSave(), "same six seats, nonzero host and local slot");
+Check(!SameSave(hostId: 10) && !SameSave(myId: 11) && !SameSave(seed: "XYZ") && !SameSave(seed: ""),
+    "different host, seat or seed stops rejoin");
+Check(!SameSave(mode: "Dread") && !SameSave(difficulty: 9) && !SameSave(order: roster[..5]) &&
+    !SameSave(order: [roster[1], roster[0], ..roster[2..]]) && !SameSave(order: [..roster[..5], (15,"A")]),
+    "mode, difficulty, seat order, roster and characters all checked");
+bool MayAck(string body = "left", string ok = "OK", bool? report = false, bool only = true, string title = "net") =>
+    RejoinGuard.HostLeft(title, body, ok, report, only, "net", "left", "OK");
+Check(MayAck() && !MayAck(body: "timeout") && !MayAck(title: "save") && !MayAck(ok: "details"),
+    "only native localized quit message and OK");
+Check(!MayAck(report: true) && !MayAck(report: null) && !MayAck(only: false),
+    "no feedback, unclear or cancelable prompts");
+
 var pair = new object[] { new string('a',1), new string('a',1) };
 var enemyRefs = new object[] { new(), new() };
 var testCombat = new object();

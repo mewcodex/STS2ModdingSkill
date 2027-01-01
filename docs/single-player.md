@@ -45,6 +45,11 @@ Sts2ModelPlayer.CombatPanels.Register("example.focus", (player, panel) =>
 
 Steam 库所在分区需要支持硬链接和目录联接。单个资源达到硬链接上限后，启动器会在 `STS2Play-Isolated/.links` 保留一份校验过 SHA-256 的副本，后续实例可以共用。给首次复制留出空间，不直接写入已链接的游戏资源。
 
+## 开局与自动推进
+
+- 同种复现实验请固定游戏、角色、模组版本、配置和动作。开局记录在 `client/session.json`。见[种子和第一幕](../sts2-play/references/runtime.md#种子和第一幕)。`-CheckOnly -ContinueIsolated` 仅核对原目录、会话元数据和存档存在。真正进入游戏后，启动器才会比对原生启动回执，含种子、首幕和已记录的模组 ID、版本与顺序。旧记录可能缺失部分字段。
+- `quick.py --loop` 和两种 Player 使用[相同的跟进规则](../sts2-play/references/commands.md#读屏与行动)。回放逐步提交时用 `auto off` 或单次命令。轨迹中的 `automatic` 标出自动导航，也要按原顺序重演。
+
 ## 回放检查
 
 在包根目录运行 `python -X utf8 -B sts2-play/scripts/check_replay.py client/manual-trajectory.jsonl` 检查时间缺失、待核实动作和重打边界。另见[回放制作](../sts2-play/references/replay.md)。视频重演需另备渲染与采集环境。

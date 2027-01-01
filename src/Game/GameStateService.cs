@@ -969,6 +969,11 @@ internal static partial class GameStateService
             return false;
         }
 
+        if (player.PotionSlots[optionIndex] is MegaCrit.Sts2.Core.Models.Potions.FoulPotion
+            { TargetType: TargetType.TargetedNoCreature } && (runState == null || RunManager.Instance.IsPotionUseLocked
+                || MerchantTarget(currentScreen, runState) == null))
+            return false;
+
         return IsPotionUsable(currentScreen, combatState, player, player.PotionSlots[optionIndex]);
     }
 

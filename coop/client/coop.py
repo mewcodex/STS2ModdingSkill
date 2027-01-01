@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import advance
 from collections import Counter
 from brief import explain, map_text, name, render
 from guarded import run_plan
@@ -79,7 +80,7 @@ def view(obs, full=False):
                 state=raw, cooperation=summary, options=options)
 
 
-def act(api, stamp, choice, spend=False, logger=None, *, observed=None):
+def act(api, stamp, choice, spend=False, logger=None, *, observed=None, automatic=False):
     # arm and action both re-check the cached revision on the game thread.
     obs = observed if observed is not None else api.observe()
     if stamp != key(obs) or not obs["control"]["ready"]:
@@ -99,6 +100,8 @@ def act(api, stamp, choice, spend=False, logger=None, *, observed=None):
     record = dict(observed_at=obs["observed_at"], time=time.time(), snapshot=stamp,
                   screen=f["screen"], raw=f.get("raw"), action=option["command"],
                   request_id=uuid.uuid4().hex, status="unconfirmed")
+    if automatic:
+        record["automatic"] = True
     try:
         ack = api.call("action", {**control, "option_id": choice, "spend_tag": spend, "request_id": record["request_id"]})
         record["status"] = ack["status"]
@@ -117,7 +120,8 @@ def observe_menu(api, seconds=1.8, *, stable=False):
         if "sequence" not in c:
             raise ValueError("brief requires bridge 0.4.1 or newer")
         if ((c.get("sequence") and (not stable or c["ready"])) or
-                f["reason"].endswith("_submitted") or f["reason"] in ("run_finished", "waiting_for_revive_or_team")):
+                f["reason"].endswith("_submitted") or f["reason"] in (
+                    "run_finished", "waiting_for_revive_or_team", "manual_modal_required")):
             return obs
         remaining = obs.get("operation_timing", {}).get("remaining_wait_ms", 0)
         if c["ready"] and not remaining and (f.get("raw") or {}).get("decision") != "combat_play":
@@ -184,7 +188,9 @@ def wait(api, first, mode, seconds, target=0, slot=None):
 HELP = """首屏手牌号。play 2:0 3 1:@0 e 整串入队。f 2:0 3?b=8,e=1 e 逐步核验
 ?b盾 e费 n手牌数 v目标易伤，等号精确匹配。末尾 e 才结束。耗标首击确认加 --spend-tag
 act 3 执行 choice-3。pick 2 选择 c2。card h0 c1 @0:2 p0 r1 查牌。deck pile map team show 查本屏
+火堆先选愈合，再 mend 2 指定席2。auto off/on 切换本控制台跟进，go [秒] 单次推进已结算确认和唯一地图票
 wait vulnerable 0 4 等敌0易伤至多4秒。也可 setup/spent/ally，wait change 或 wait ready
+rejoin 只尝试一次上局房主与原档。quicksl check/on/off 查挂接、授权或关闭自动同意
 仅新幕入口可 handoff 计划。brief 刷新。disarm 撤销授权并关闭自动同意。quit 退出控制台"""
 
 
@@ -231,6 +237,52 @@ def wait_menu(api, start, args):
     return latest or ("timeout" if why == "timeout" else "changed_again"), after
 
 
+def quicksl(api, mode, obs=None):
+    if mode not in ("on", "off", "check"):
+        raise ValueError("quicksl on/off/check")
+    body = {"approve": mode == "on", "check": mode == "check"}
+    if body["approve"]:
+        current = obs if obs is not None else api.observe()
+        body.update({k: current["control"][k] for k in ("session", "revision")})
+    return api.call("quicksl", body)
+
+
+def rejoin(api, obs, logger):
+    """One explicit, forward-only trip to the last client's saved lobby. Never replay a click."""
+    path = {"DISCONNECTED": "ack_host_left", "MAIN_MENU": "open_multiplayer",
+            "MULTIPLAYER": "open_friends", "FRIENDS": "join_friend", "LOAD_MULTIPLAYER": "ready_saved_run"}
+    stages = list(path)
+    last = -1
+    while True:
+        f = obs["frame"]
+        raw = f.get("raw") or {}
+        screen = f["screen"]
+        if screen not in path or raw.get("decision") != "coop_lobby" or not raw.get("rejoin_available"):
+            return "重连停止，请核对当前画面和上一局房主", obs
+        stage = stages.index(screen)
+        if stage <= last or not obs["control"]["ready"]:
+            return "等待界面切换，先 brief 复核", obs
+        if screen == "DISCONNECTED" and raw.get("disconnect") != "host_left":
+            return "弹窗需手动确认", obs
+        if screen == "LOAD_MULTIPLAYER":
+            save = raw.get("saved_run") or {}
+            if raw.get("network_role") != "Client" or save.get("same_run") is not True:
+                return "未核实为原档，不点准备", obs
+            if save.get("ready") is not False:
+                return "检查本机准备状态", obs
+        choices = [o for o in f["options"] if o["command"]["action"] == path[screen]
+                   and (screen != "FRIENDS" or o["command"]["args"].get("previous_host") is True)]
+        if len(choices) != 1:
+            return "无法唯一确认上一局房主或按钮，未继续", obs
+        ack = act(api, key(obs), choices[0]["id"], logger=logger, observed=obs)
+        last = stage
+        obs = observe_menu(api, seconds=3 if screen == "FRIENDS" else 1.8, stable=True)
+        if ack.get("status") not in ("pending", "completed") or ack.get("executed") is not True:
+            return "本步未确认，先核对现场", obs
+        if screen == "LOAD_MULTIPLAYER":
+            return "已向原档提交准备，进局后复核席位和 QuickSL", obs
+
+
 def execute(api, obs, words, logger):
     op, *args = words
     if words == ["brief"]:
@@ -238,6 +290,11 @@ def execute(api, obs, words, logger):
     if words == ["disarm"]:
         api.call("disarm", {})
         return "disarmed", None
+    if words == ["rejoin"]:
+        return rejoin(api, obs, logger)
+    if op == "quicksl" and len(args) == 1:
+        result = quicksl(api, args[0], obs)
+        return json.dumps(result, separators=(",", ":")), observe_menu(api, stable=True)
     if op == "wait":
         return wait_menu(api, obs, args)
     spend = args[-1:] == ["--spend-tag"]
@@ -264,8 +321,12 @@ def execute(api, obs, words, logger):
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             raise RuntimeError(f"f 已收回执 {confirmed}/{len(args)}，其余未核实。{error}") from error
         return f"{reason} {count}/{len(args)}", after
-    elif op in ("act", "pick") and len(args) == 1:
+    elif op in ("act", "pick", "mend") and len(args) == 1:
         value = args[0]
+        if op == "mend":
+            if spend:
+                raise ValueError("mend 队友席号")
+            value = advance.mend(obs, value)
         if op == "pick":
             if not value.isdecimal() or spend:
                 raise ValueError("pick 2")
@@ -285,6 +346,27 @@ def execute(api, obs, words, logger):
     return status, observe_menu(api, stable=True)
 
 
+def advance_menu(api, obs, relay, logger):
+    """At most one terminal confirmation per screen, never follow a map vote."""
+    labels, seen = [], set()
+    for _ in range(3):
+        item = advance.forced(obs)
+        screen = obs["frame"]["screen"]
+        if not item or screen in seen or relay.projection(obs) is not None:
+            break
+        seen.add(screen)
+        option, label = item
+        ack = act(api, key(obs), option["id"], logger=logger, observed=obs, automatic=True)
+        labels.append(label + (" 待同步" if ack["status"] == "pending" else ""))
+        before, obs = obs, observe_menu(api, stable=True)
+        if (ack.get("executed") is not True or ack["status"] not in ("completed", "pending")
+                or screen == "MAP" or not advance.fresh(before, obs)):
+            break
+        if ack["status"] == "pending" and obs["frame"]["screen"] != "MAP":
+            break
+    return ("自动 " + " → ".join(labels) if labels else ""), obs
+
+
 def console(api, relay, *, lean=False, reward_text=False, stage=None, after=None, logger=log):
     def emit(text):
         relay.used += len(text) + 1
@@ -298,6 +380,7 @@ def console(api, relay, *, lean=False, reward_text=False, stage=None, after=None
         emit("§")
 
     obs = observe_menu(api, stable=True)
+    auto = True
     incoming = relay.receive(obs, stage, after)
     if incoming:
         lean, reward_text = incoming["lean"], incoming["reward_text"]
@@ -323,7 +406,28 @@ def console(api, relay, *, lean=False, reward_text=False, stage=None, after=None
             if words[0] == "handoff":
                 emit(relay.send(obs, observe_menu(api, stable=True), " ".join(words[1:]), lean, reward_text))
                 return
-            status, obs = execute(api, obs, words, logger)
+            if words in (["auto", "on"], ["auto", "off"]):
+                auto = words[1] == "on"
+                emit("自动推进 " + words[1])
+                emit("§")
+                continue
+            earlier = obs
+            if words[0] == "go":
+                if advance.identity(obs) is None or len(words) > 2:
+                    raise ValueError("对局内用 go 或 go 等待秒数")
+                if len(words) == 2:
+                    _, obs = wait_menu(api, obs, ["ready", words[1]])
+                else:
+                    obs = observe_menu(api, stable=True)
+                if advance.identity(earlier) != advance.identity(obs):
+                    raise ValueError("原连接或队伍变化")
+                status, obs = advance_menu(api, obs, relay, logger)
+            else:
+                status, obs = execute(api, obs, words, logger)
+                if auto and obs and advance.allows_follow(earlier, words, status, obs):
+                    extra, obs = advance_menu(api, obs, relay, logger)
+                    if extra:
+                        status += " · " + extra
             if status:
                 emit(status)
             if obs is None:
@@ -396,11 +500,7 @@ def dispatch(args, api, parser):
     if args.op == "act":
         result = act(api, args.snapshot, args.choice, args.spend_tag, log)
     elif args.op == "quicksl":
-        body = {"approve": args.mode == "on", "check": args.mode == "check"}
-        if body["approve"]:
-            obs = api.observe()
-            body.update({k: obs["control"][k] for k in ("session", "revision")})
-        result = api.call("quicksl", body)
+        result = quicksl(api, args.mode)
     elif args.op == "disarm":
         result = api.call("disarm", {})
     else:

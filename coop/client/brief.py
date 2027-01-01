@@ -42,8 +42,14 @@ def cost(c):
     return ("X" if c.get("costs_x") else str(c.get("cost", "?"))) + ("★" + str(stars) if stars else "")
 
 
-def label(option):
+def label(option, raw=None):
     cmd = option["command"]
+    if cmd["action"] == "throw_at_merchant":
+        potion = cmd["args"]["potion_index"]
+        belt = ((raw or {}).get("player") or {}).get("potions") or []
+        gold = next(((p.get("vars") or {}).get("Gold", 100) for p in belt if p.get("index") == potion), 100)
+        hint = {"real": f"向商人投掷（自己基础收益{gold}金）", "fake": "向假商人投掷（立即开战）"}
+        return f'{option["id"]} 药槽{potion}' + hint.get(cmd["args"].get("merchant"), "向商人投掷")
     args = " ".join(f"{k}={v}" for k, v in cmd["args"].items())
     return (option["id"] + " " + cmd["action"] + " " + args).rstrip()
 
@@ -92,6 +98,11 @@ def map_text(raw):
 
 def windows(raw):
     cues = cooperation(raw)
+    if cues["underworld_before_allies"]:
+        slots = sorted({a["slot"] for a in cues["ally_attacks"]})
+        yield "幽冥之界可先铺，仍有攻击牌的队友 " + ",".join(map(str, slots))
+    elif cues["underworld_before_me"]:
+        yield "队友可先铺幽冥之界 " + " ".join(f'@{a["slot"]}:{a["card"]}' for a in cues["underworld_before_me"])
     for window in cues["windows"]:
         parts = []
         for c in window["consider_waiting_for"]:
@@ -105,6 +116,19 @@ def windows(raw):
         if mark["single_use"] and mark["other_candidates"]:
             slots = sorted({a["slot"] for a in mark["other_candidates"]})
             yield f"敌{mark['enemy']} 夹标 友" + ",".join(map(str, slots)) + "也可攻击"
+
+
+def companions(kind, items, lean):
+    if lean and kind == "pets" and all(set(x) == {"id", "hp", "max_hp", "block", "powers"}
+            and all(set(p) <= {"id", "name", "amount"} for p in x["powers"]) for x in items):
+        return "宠 " + " ".join(f'{name(x)} {x["hp"]}/{x["max_hp"]} b{x["block"]} {powers(x)}'.rstrip()
+                                for x in items)
+    if lean and kind == "orbs" and all(set(x) == {"slot_index", "orb_id", "name", "passive_value",
+                                                   "evoke_value", "is_front"} for x in items):
+        return "球 被动/激发 " + " ".join(
+            f'{x["slot_index"]}{"前" if x["is_front"] else ""}{x["name"] or x["orb_id"]} '
+            f'{x["passive_value"]}/{x["evoke_value"]}' for x in items)
+    return kind + " " + json.dumps(items, ensure_ascii=False, separators=(",", ":"))
 
 
 def render(obs, *, lean=False, reward_text=False, loop=False):
@@ -152,9 +176,11 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
         if p.get("potions"):
             lines.append("药 " + " ".join(str(x["index"]) + name(x) + ("" if x.get("can_use") else "!")
                                           for x in p["potions"]))
+            if any(x.get("id") == "POTION.FOUL_POTION" and x.get("can_use") for x in p["potions"]):
+                lines.append("污浊药水会打到自己和队友，先核对全队血盾")
         for k in ("pets", "orbs"):
             if r.get(k):
-                lines.append(k + " " + json.dumps(r[k], ensure_ascii=False, separators=(",", ":")))
+                lines.append(companions(k, r[k], lean))
         for a in r.get("team", []):
             if a.get("self"):
                 continue
@@ -170,6 +196,8 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
         if loop and ctl["ready"]:
             stamp = "可操作"
         lines.append(f'{stamp} {f["screen"]} {f["reason"]}')
+        if f["reason"] == "manual_modal_required":
+            lines.append("请核对原版弹窗，切勿按旧编号重发")
         if ctx:
             lines.append(f'A{ctx.get("act","?")} F{ctx.get("floor","?")} 我{r.get("self_slot","?")} ' +
                          " → ".join(str(b.get("id") or "?") for b in ctx.get("bosses") or []))
@@ -186,6 +214,14 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
         if r.get("event_name"):
             lines.append(r["event_name"])
         if r.get("decision") == "coop_lobby":
+            if r.get("disconnect") == "host_left":
+                lines.append("主机已离开。获准回原档时可用 rejoin，恢复后复核 QuickSL")
+            if save := r.get("saved_run"):
+                same = {True: "与原档一致", False: "与原档不符", None: "无原档对照"}[save.get("same_run")]
+                lines.append(f'{same} 第{save["act"]}幕 F{save["floor"]} 我{r["self_slot"]} {save["character"]} '
+                             f'{save["hp"]}/{save["max_hp"]}' +
+                             (f' 金{save["gold"]}' if save.get("gold") is not None else "") +
+                             f' 到场{save["connected"]}/{save["players"]} ' + ("已准备" if save["ready"] else "未准备"))
             if "ascension" in r:
                 lines.append("A" + str(r["ascension"]))
             for a in r.get("team", []):
@@ -213,6 +249,11 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
                     desc = f'{a["reward_type"]} {a.get("description","")}' + ("" if a.get("claimable") else "!")
                 elif k == "targets" and a.get("player_slot") is not None:
                     desc = f'席{a["player_slot"]} {name(a)} {a.get("hp","?")}/{a.get("max_hp","?")}'
+                    if r.get("target_kind") == "mend":
+                        if a.get("heal_preview") is not None:
+                            desc += f' 预计回{a["heal_preview"]}'
+                        if loop:
+                            desc += f' → mend {a["player_slot"]}'
                 elif lean and k == "map_votes":
                     desc = f'席{a["slot"]} ' + ("未投" if a.get("row") is None else f'{a["row"]},{a["col"]}')
                 elif k == "options":
@@ -236,7 +277,7 @@ def render(obs, *, lean=False, reward_text=False, loop=False):
                 lines.append(f"{prefix}{idx} {desc}")
         compact_picks = []
         for o in f["options"]:
-            value = label(o)
+            value = label(o, r)
             if loop and lean:
                 value = value.replace("choice-", "", 1)
                 cmd = o["command"]

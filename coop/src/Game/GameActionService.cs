@@ -144,13 +144,21 @@ internal static class GameActionService
             var candidates = GameStateService.BridgeTargetCandidates(picker);
             if (index < 0 || index >= candidates.Length)
                 throw new ApiException(409, "invalid_target", "Target picker candidate changed.");
-            picker.OnNodeHovered(candidates[index].Node);
-            picker._Input(new InputEventAction { Action = MegaCrit.Sts2.Core.ControllerInput.MegaInput.select, Pressed = true });
+            var node = candidates[index].Node;
+            picker.OnNodeHovered(node);
+            if (!picker.IsInSelection || !picker.AllowedToTargetNode(node) ||
+                !ReferenceEquals(typeof(NTargetManager).GetProperty("HoveredNode",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(picker), node))
+                throw new ApiException(409, "invalid_target", "Target hover was not accepted.");
+            using var select = new InputEventAction { Action = MegaCrit.Sts2.Core.ControllerInput.MegaInput.select, Pressed = true };
+            picker._Input(select);
         }
         else
             picker.CancelTargeting();
         await WaitForNextFrameAsync();
-        return new ActionResponsePayload { action = "choose_target", status = "completed", stable = true };
+        bool pending = picker.IsInSelection;
+        return new ActionResponsePayload { action = "choose_target",
+            status = pending ? "pending" : "completed", stable = !pending };
     }
 
     private static async Task<ActionResponsePayload> LeavePendingRewardsAsync()
@@ -2073,7 +2081,7 @@ internal static class GameActionService
         var currentScreen = ActiveScreenContext.Instance.GetCurrentScreen();
         var screen = GameStateService.ResolveScreen(currentScreen);
 
-        if (!GameStateService.CanOpenShopInventory(currentScreen) || currentScreen is not NMerchantRoom merchantRoom)
+        if (!GameStateService.CanOpenShopInventory(currentScreen))
         {
             throw new ApiException(409, "invalid_action", "Action is not available in the current state.", new
             {
@@ -2082,7 +2090,12 @@ internal static class GameActionService
             });
         }
 
-        merchantRoom.OpenInventory();
+        if (currentScreen is MegaCrit.Sts2.Core.Nodes.Events.Custom.NFakeMerchant fake)
+            fake.MerchantButton.ForceClick();
+        else if (currentScreen is NMerchantRoom merchantRoom)
+            merchantRoom.OpenInventory();
+        else
+            throw new ApiException(409, "invalid_action", "Merchant no longer available.");
         var stable = await WaitForShopInventoryOpenAsync(TimeSpan.FromSeconds(10));
 
         return new ActionResponsePayload
@@ -2878,7 +2891,9 @@ internal static class GameActionService
                 option_index = request.option_index
             });
 
-        var target = ResolvePotionTarget(request, combatState, potion);
+        // Mirrors NPotionHolder when the native target is a merchant button.
+        var target = potion.TargetType == TargetType.TargetedNoCreature && potion is MegaCrit.Sts2.Core.Models.Potions.FoulPotion
+            ? null : ResolvePotionTarget(request, combatState, potion);
         potion.EnqueueManualUse(target);
         var stable = await WaitForPotionUseTransitionAsync(player, request.option_index.Value, potion, TimeSpan.FromSeconds(10));
 

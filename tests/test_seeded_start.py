@@ -51,6 +51,24 @@ Test-SeedRejection @{LegacyFirstVisit=$true; LegacyDefaultActs=$true; Seed='ABC'
 Test-SeedRejection @{ContinueIsolated=$true; LegacyFirstVisit=$true} 'native save'
 Test-SeedRejection @{ContinueIsolated=$true; Seed='ABC'} 'native save'
 Test-SeedRejection @{ContinueIsolated=$true; LegacyDefaultActs=$true} 'native save'
+Test-SeedRejection @{ContinueIsolated=$true} 'Missing original'
+. ./Start-Play.ps1 -CheckOnly -GameDir './dummy game'
+$original = @(@{id='Dependency';version='1'},@{id='Sts2ModelPlayer';version='old'},@{id='Hero';version='2'})
+$updated = @($original[0],@{id='Sts2ModelPlayer';version='new'},$original[2])
+Assert-PlayResumeMods $original $updated
+Assert-PlayResumeMods $null $updated
+function Test-ModRejection($Changed){
+    try { Assert-PlayResumeMods $original $Changed }
+    catch {
+        if($_.Exception.Message.StartsWith('Loaded mod')){return}
+        throw
+    }
+    throw 'Missing, reordered or changed mod was accepted'
+}
+Test-ModRejection @($updated[0],$updated[1])
+Test-ModRejection @($updated[2],$updated[1],$updated[0])
+Test-ModRejection @($updated[0],$updated[1],@{id='Hero';version='3'})
+Test-ModRejection @($updated[0],$updated[1],@{id='Other';version='2'})
 """
             result = subprocess.run(["pwsh", "-NoLogo", "-NonInteractive", "-Command", program],
                                     cwd=root, capture_output=True, timeout=60)

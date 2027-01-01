@@ -238,7 +238,12 @@ def menu(frame, drinks=None, purchases=None, panel_lines=None):
                 potions = (raw.get("player") or {}).get("potions") or []
                 desc += next((g.label(p) for p in potions if p.get("index") == args["potion_index"]), "")
         elif action == "throw_at_merchant":
-            desc = f"向商人投掷药槽{args['potion_index']}"
+            kind = args.get("merchant")
+            desc = f"向{'假商人' if kind == 'fake' else '商人'}投掷药槽{args['potion_index']}"
+            belt = (raw.get("player") or {}).get("potions") or []
+            gold = next(((p.get("vars") or {}).get("Gold", 100) for p in belt
+                         if p.get("index") == args["potion_index"]), 100)
+            desc += {"real": f"（自己基础收益{gold}金）", "fake": "（立即开战）"}.get(kind, "")
         elif action == "choose_target":
             desc = g.target_label(raw, args.get("target_index"))
         elif action == "cancel_target":
@@ -659,6 +664,9 @@ def overview(view, show_boss=True, short=False, *, dense=False, previous=None, r
     panel_lines = panel_rows(frame, previous) if dense and raw.get("combat_panels") else None
     plays, picks, others = menu(frame, drinks, purchases, panel_lines)
     print(header(frame, short, drinks, dense, previous, lean, reuse_drinks))
+    if frame["screen"] == "COMBAT" and any(p.get("id") == "POTION.FOUL_POTION" and p.get("can_use")
+                                          for p in (raw.get("player") or {}).get("potions") or []):
+        print("污浊药水会打到自己")
     if screen == "REST_PICKER":
         for line in raw.get("prompt") or []:
             print(g.plain_text(line))

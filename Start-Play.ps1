@@ -17,6 +17,20 @@ function Test-EffectPanelName([string]$Name) {
     if($Name -and $Name -cnotmatch '\A[A-Za-z][A-Za-z0-9_]{0,78}EffectChoice\z'){throw 'Expected a single root control name ending in EffectChoice.'}
 }
 Test-EffectPanelName $EffectChoicePanel
+function Assert-PlayResumeMods($Recorded, $Loaded) {
+    # Sessions predating the native receipt have no mod list. A compatible bridge
+    # update is allowed, but other mod versions and the complete load order must match.
+    if ($null -eq $Recorded) { return }
+    $old = @($Recorded)
+    $now = @($Loaded)
+    if ($old.Count -ne $now.Count -or !$now.Count) { throw 'Loaded mod list differs from the original session.' }
+    for ($i = 0; $i -lt $old.Count; $i++) {
+        if (!$old[$i].id -or $old[$i].id -cne $now[$i].id -or
+            ($old[$i].id -cne 'Sts2ModelPlayer' -and $old[$i].version -cne $now[$i].version)) {
+            throw "Loaded mod ID, version or order differs from the original session at index $i."
+        }
+    }
+}
 function New-PlayRuntimeLink([IO.FileInfo]$Source, [string]$Destination, [string]$Pool) {
     # Reuse Steam's files until NTFS refuses another link. Do not mask other errors.
     $target = $Source.FullName
@@ -89,11 +103,16 @@ foreach($f in @("$steamGame\SlayTheSpire2.exe","$steamGame\data_sts2_windows_x86
 }
 python -c "import sys;assert sys.version_info>=(3,10)"
 if($LASTEXITCODE){throw 'Python 3.10+ required'}
-if($CheckOnly){Write-Output "OK: $version, game and mod files, Python";return}
+if($CheckOnly -and !$ContinueIsolated){Write-Output "OK: $version, game and mod files, Python";return}
 if(!$ContinueIsolated -and !$Character){throw 'Supply -Character with a character ID.'}
 if($ContinueIsolated -and ($ModDir.Count -or $Character)){throw 'Resume uses the original character and mods.'}
 if($ContinueIsolated){
+ if(!(Test-Path -LiteralPath $meta -PathType Leaf)){throw 'Missing original client/session.json.'}
  $info=Get-Content -LiteralPath $meta -Raw|ConvertFrom-Json
+ if(($null -ne $info.game_version -and $info.game_version -cne $version) -or
+    ($null -ne $info.ascension -and $info.ascension -ne 10) -or !$info.character){
+     throw 'Original game version, A10 or character metadata does not match.'
+ }
  $savedPanel=[string]$info.effect_choice_panel
  Test-EffectPanelName $savedPanel
  if ($PSBoundParameters.ContainsKey('EffectChoicePanel') -and $EffectChoicePanel -cne $savedPanel) {throw 'Resume uses the original effect panel.'}
@@ -118,6 +137,11 @@ $exe=Join-Path $runtime 'SlayTheSpire2.exe'
 $saveRoot = Join-Path $env:APPDATA "$profile\default\1"
 $activeSaves = Join-Path $saveRoot 'modded\profile1\saves'
 $continueSave = Join-Path $activeSaves 'current_run.save'
+if ($ContinueIsolated -and !(Test-Path -LiteralPath $continueSave -PathType Leaf)) {
+    throw 'There is no active save in this isolated test folder'
+}
+if($CheckOnly){Write-Output "OK: $version, session metadata, runtime and original save exist. Loaded mods and seed are checked on launch.";return}
+if(Test-Path -LiteralPath "$client\stop-test"){throw 'Rename the client/stop-test marker before resuming.'}
 if (!$ContinueIsolated -and ((Test-Path -LiteralPath $continueSave) -or (Test-Path -LiteralPath (Join-Path $client 'manual-trajectory.jsonl')))) {
     throw 'This run folder already has a save or a trajectory. Preserve it before starting another run.'
 }
@@ -141,10 +165,6 @@ if(!$ContinueIsolated){
 }
 $dir=New-Item -ItemType Directory "$runtime\mods\Sts2ModelPlayer" -Force
 Copy-Item -LiteralPath "$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.json","$PSScriptRoot\mods\Sts2ModelPlayer\Sts2ModelPlayer.dll" -Destination $dir
-if(Test-Path -LiteralPath "$client\stop-test"){throw 'Rename the client/stop-test marker before resuming.'}
-if ($ContinueIsolated -and !(Test-Path -LiteralPath $continueSave)) {
-    throw 'There is no active save in this isolated test folder'
-}
 '{"language":"zhs","mod_settings":{"mods_enabled":true},"seen_ea_disclaimer":true,"fullscreen":false,"window_size":{"X":1280,"Y":720}}' | Set-Content -LiteralPath (Join-Path $saveRoot 'settings.save') -Encoding utf8NoBOM
 @('[application]','config/use_custom_user_dir=true',('config/custom_user_dir_name="{0}"' -f $profile),'','[threading]','worker_pool/max_threads=2') | Set-Content -LiteralPath (Join-Path $runtime 'override.cfg') -Encoding utf8NoBOM
 $log = Join-Path $client 'trial.log'
@@ -217,8 +237,11 @@ do {
             $info|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $pending -Encoding utf8NoBOM
             [IO.File]::Move($pending,$meta)
             if($AllowTacticalReload){$originalSession=(Get-FileHash -LiteralPath $meta -Algorithm SHA256).Hash.ToLowerInvariant()}
-        }elseif($info.first_act -and $actual.first_act -cne $info.first_act){
-            throw 'Native save has a different first act.'
+        }else{
+            if($info.first_act -and $actual.first_act -cne $info.first_act){
+                throw 'Native save has a different first act.'
+            }
+            Assert-PlayResumeMods $info.mods $actual.mods
         }
         Remove-Item -LiteralPath $receipt
         Write-Output "A10 $Character seed=$Seed act1=$($actual.first_act) policy=$policy"

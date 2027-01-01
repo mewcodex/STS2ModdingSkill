@@ -49,12 +49,14 @@ def short_card(c):
 
 def cooperation(raw):
     allies = active_allies(raw)
-    setup, attacks = [], []
+    setup, attacks, before_attacks = [], [], []
     for p in allies:
         for c in p.get("hand") or []:
             if not c.get("can_play"):
                 continue
             ref = {"slot": p["slot"], "card": c["index"], "id": ident(c)}
+            if ident(c) == "UNDERWORLD":
+                before_attacks.append(ref)
             if vulnerable(c) or ident(c) in SETUPS:
                 setup.append({**ref, "vulnerable": vulnerable(c)})
             if c.get("type") == "Attack":
@@ -85,7 +87,13 @@ def cooperation(raw):
                                 vulnerable=powers.get("VULNERABLE", 0),
                                 consider_waiting_for=waiting,
                                 my_setup_before_ally_attacks=support if attacks else []))
+    # Underworld is applied to its owner, then listens for teammates' powered attacks.
+    # Do not duplicate it per enemy or predict damage from a visible card.
+    mine = [c["index"] for c in raw.get("hand") or [] if c.get("can_play") and ident(c) == "UNDERWORLD"]
+    can_hit = any(c.get("type") == "Attack" and c.get("can_play") for c in raw.get("hand") or [])
     return dict(ally_setup=setup, ally_attacks=attacks, enemy_marks=marks, windows=windows,
+                underworld_before_allies=mine if attacks else [],
+                underworld_before_me=before_attacks if can_hit else [],
                 personal_next=personal, shared_free_sources=free)
 
 
@@ -100,6 +108,8 @@ def stop_reason(initial, current, mode, target, slot):
     """None means keep observing. Never resolve a wait by sending a command."""
     if current["control"]["session"] != initial["control"]["session"]:
         return "session_changed"
+    if current["frame"].get("reason") in ("manual_modal_required", "run_finished"):
+        return current["frame"]["reason"]
     if mode == "ready":
         return "ready" if current["control"]["ready"] else None
     if mode == "change":

@@ -13,6 +13,7 @@ FLOW_PREFIXES = ("f ", "flow ")
 CHAIN_PREFIXES = ("chain ", "batch ", "seq ") + FLOW_PREFIXES
 
 HELP = """看 brief / full / choices / status / diagnose / map [full] / deck [all] / relics / piles / event 事件正文
+进 --loop 默认跟进已结算确认和唯一地图点。auto off/on 切换，go 单次推进。不会自动开店、投药、选人或放弃奖励
 查 card h0 c1 d2 p0 r0 a0 / 商店 sr0 sp1（遗物、药水货号） / detail h0 原ID及完整字段 / power [名称]  续 resume / note 计划 / mark sl|tech|pause|compact 原因
 出 槽名@费[菜单→敌]，输入菜单号或 card:下标:原名，单发 end 或显式放在战斗链末尾
 准 play:0:1:打击 按手牌槽0打敌1，没箭头用 play:2:-:防御，→自用 自。核对完整名或ID
@@ -501,6 +502,7 @@ class Console:
         self.reward_source = None
         self.notes = CardNotes()
         self.seen_keywords = set()
+        self.auto = True
 
     def inspect(self, view, query):
         if self.lean and query == "map":
@@ -517,16 +519,53 @@ class Console:
         if not self.hide:
             self.notes.remember(view, query)
 
+    def advance(self, obs, previous=None, status="completed"):
+        """Only interactive, post-action navigation. Never retry or cross a relay boundary."""
+        used = set()
+        for _ in range(3):
+            if previous is not None:
+                before, command = previous
+                if (before["frame"]["screen"] in ("MAP", "COMBAT") or not chains.advanced(before, obs)
+                        or command["action"] in ("throw_at_merchant", "discard_potion", "use_potion")):
+                    break
+            item = chains.no_choice(obs)
+            if item is None or obs["frame"]["screen"] in used:
+                break
+            token, label = item
+            if status != "completed" and not (previous and status == "pending" and
+                    chains.pending_map(before, obs, {"command": command}, token)):
+                break
+            used.add(obs["frame"]["screen"])
+            option = obs["frame"]["options"][0]
+            check = getattr(self.api, "before_chain_step", None)
+            if check is not None:
+                try:
+                    check(obs, option)
+                except (RuntimeError, ValueError) as exc:
+                    print("自动推进停止 ·", exc)
+                    break
+            previous = obs, option["command"]
+            status = self.api.apply(dict(obs, _automatic=True), option)
+            print("自动", label, status)
+            obs = self.api.get(ready=True)
+            if token.startswith("map:"):
+                break
+        return obs, status
+
     def interact(self, command):
         """TTY only. A rejected local choice may refresh, never retry."""
+        if command in ("auto on", "auto off"):
+            self.auto = command == "auto on"
+            print("自动推进", command[5:])
+            return
         try:
-            self.handle(command)
+            self.handle(command, interactive=True)
         except NotSent as exc:
             self.stamp = None
             print("未提交 ·", str(exc)[:150], "请按刷新后的菜单决定")
             self.handle("brief")
 
-    def handle(self, command, explicit=None, *, defer_map=False):
+    def handle(self, command, explicit=None, *, defer_map=False, interactive=False):
         if command == "help" or command.startswith("help "):
             help_topic(command[4:].strip())
             return
@@ -572,7 +611,14 @@ class Console:
         compact_result = False
         action = (command.isdecimal() or command == "end" or
                   command.startswith(CHAIN_PREFIXES + ("card:", "play:")))
-        if action:
+        if interactive and command == "go":
+            if self.stamp != stamp or not obs["control"]["ready"]:
+                print("未提交 · 画面变化或未就绪")
+            else:
+                self.stamp = None
+                obs, status = self.advance(obs)
+                view, stamp = step.public_view(obs, self.hide), step.key(obs)
+        elif action:
             seen = explicit if explicit is not None else self.stamp
             self.stamp = None
             if seen is None or seen != stamp or not obs["control"]["ready"]:
@@ -615,6 +661,9 @@ class Console:
                         return
                     print(type(exc).__name__, str(exc)[:160])
                     status = "已重新观察"
+                if (interactive and self.auto and not self.hide and trace.last
+                        and status in ("completed", "pending")):
+                    obs, status = self.advance(obs, trace.last, status)
                 if stop := settled_stop(status):
                     print(stop[1], stop[2] or "结算变化", "勿重发")
                 elif notice := pending_notice(status):
@@ -791,7 +840,9 @@ def main():
             if args.loop and (command == "sl" or command.startswith("sl ")):
                 import tactical
                 fresh = tactical.restart(console, play, command[2:].strip())
+                automatic = console.auto
                 console = Console(play, args.hide_intents, args.reward_text, lean=args.lean)
+                console.auto = automatic
                 console.handle("brief")
                 if console.stamp != step.key(fresh):
                     raise SystemExit("恢复后画面已变，停止并重新核对")

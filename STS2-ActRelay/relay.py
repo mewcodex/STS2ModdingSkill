@@ -418,7 +418,9 @@ class Relay:
             self.session = fresh["control"]["session"]
             self.offered = None
             notes = getattr(self.console, "notes", None)
+            automatic = getattr(self.console, "auto", True)
             self.console = self.new_console()
+            self.console.auto = automatic
             if notes is not None:
                 self.console.notes = notes
             self.console.handle("brief")
