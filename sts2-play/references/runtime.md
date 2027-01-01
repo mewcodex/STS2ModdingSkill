@@ -112,6 +112,12 @@ python -X utf8 step.py $stamp 'card:2:防御'
 
 ## 恢复与退出
 
+**长暂停后先分清接力和游戏是否都在。** 接力的 `quit` 会退出控制台，启动器的 150 分钟仍在计时。`RELAY_PAUSED` 只能说明原段尚未交接，`--resume` 也只接控制台。
+
+1. 先确认没有人在操作，再核对本局进程路径、端口、种子和最后回执。原游戏在且现场一致，按原段继续，不读档。进程状态不明时先查日志，不并开第二个实例。
+2. 若原实例和启动器确已退出，核对同一隔离档的 `current_run.save`，单独留存存档、日志、旧 PID、接力状态和轨迹。仅把已失效的重打标记另存。通用包在本局根目录用 `./Start-Play.ps1 -ContinueIsolated`，沿用原显示、内存和已授权的重打参数。缺存档或已有本局终局记录时停止续局。
+3. 若退回房间开头，先比对原始公开画面和可选动作。用 `mark tech 原因` 记边界，只按新菜单手选已经确认过的步骤。中途有差异就停下核查。回到暂停处核对回合、血盾、费用、手牌、敌人和选项再决策。保留两段轨迹，统计出牌时只算一次。利用已见信息改打法要另记，不能混入纯技术恢复。
+
 先核对本局 session.json 和原生存档。下面的命令在 client 目录执行。仅在胜负结算后用 history 核实本局结果。
 
 ~~~powershell
@@ -149,7 +155,7 @@ Get-ChildItem -LiteralPath "$save/history" -Filter '*.run' -ErrorAction Silently
 - 动态接力首段用 `--act 1 --director lean` 或 `--act 1 --director normal --adaptive --split-boss`，最多七段。普通只按幕交接可省去后两个开关。隐藏意图、奖励牌文、额外幕等只在首段传。收到 `RELAY_READY` 后用实际 `--next 阶段 --after 步数`。Player 先读 `PLAYER.md`，接手用首屏、计划和已见牌文，不转发历史，不重复全读技能。
 - 换幕必交。幕中或双 boss 前默认 `handoff 简短计划`。过约三分之一幕且本段达 12k 终端量即可提前试算，只在高收益时提前提示。第三幕先看双 boss 前还要多少调用，换人后按新段重算。只按公开路线和此前各类房间耗时估算，不能据此判断问号内容或实际额度。双 boss 由同一人打完。
 - 获准留任时，轻量默认按建议，普通保留判断。预计调用达回本量两倍且短路线也能回本，优先交接。轻量 Director 此时留任需 `keep 简短理由`。收益不确定且仍有机会可 `later`，推进两层或推进一层后新增约 6k 终端量时重评。`keep` 跳过剩余幕中提示，双 boss 前用则负责至结算。恢复同段保留决定。
-- 出现阻塞时先确认旧控制台退出，再运行 `check.py --client RUN/client --director-status`。只有 `RELAY_PAUSED` 才用 `--resume 阶段` 续接，优先交还原 Player。核对末步和画面，不重发动作、不重新开局。
+- 出现阻塞时先确认旧控制台退出，再运行 `check.py --client RUN/client --director-status`。只有 `RELAY_PAUSED` 才用 `--resume 阶段` 续接，优先交还原 Player。先核对末步和画面，不重发。跨长暂停先检查[游戏实例和隔离档](#恢复与退出)。
 - 收到 `RELAY_END` 后，Director 用 `check.py --client RUN/client --finish --end-stage 阶段 --after 步数` 核对终局回执和原生战绩。获准关闭时加 `--stop`。主对话确认游戏退出并复盘。
 
 ## 单人原房间重打

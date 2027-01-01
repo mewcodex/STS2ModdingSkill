@@ -10,6 +10,6 @@
    - `RELAY_READY 2.1 after=403` 表示已交接。确认上一位完成，再派下一位。将模板中的首段参数**全部替换**为 `--next 2.1 --after 403`，使用实际阶段和步数。接手控制台会持锁核验，无需另查或转发牌组。
    - `RELAY_END 2.1 after=455` 表示终局待核，任一段都可能结束。停止派发，用实际阶段、步数和难度执行 `python -X utf8 -B "TOOL/check.py" --client "RUN/client" --finish --end-stage 2.1 --after 455 --ascension 10`。如有已知种子与角色可加 `--seed` 和 `--character`。主对话授权关闭本局时追加 `--stop`。核验通过后一次性回传结果行、测试情况、分段数和异常。主对话负责核实进程退出并复盘。
 
-3. **中断或丢失回执**。确认原操作者已停止并退出控制台，才运行 `python -X utf8 -B "TOOL/check.py" --client "RUN/client" --director-status`。READY 和 END 按上文处理。只有 `RELAY_PAUSED 2` 表示仍属原段，用实际阶段替换示例中的 2，让原 Player 用 `--resume 2` 续接。先核对现场和末次请求，不重发。原 Player 无法继续时，确认没有活动操作者后按授权安排同段接替。恢复不会读档。
+3. **中断或丢失回执**。确认原操作者已停止并退出控制台，才运行 `python -X utf8 -B "TOOL/check.py" --client "RUN/client" --director-status`。READY 和 END 按上文处理。只有 `RELAY_PAUSED 2` 表示仍属原段，用实际阶段替换示例中的 2，让原 Player 用 `--resume 2` 续接。先核对现场和末次请求，不重发。原 Player 无法继续时，确认没有活动操作者后按授权安排同段接替。`--resume` 只接控制台。长暂停后先让主对话核实原游戏仍在。启动器有 150 分钟上限，若实例已退，等主对话按[恢复与退出](../sts2-play/references/runtime.md#恢复与退出)核对同一隔离档后再交回原段。
 
 核验失败、局次冲突、权限或名额不足时保留现场，回报当前阶段、末次确认和具体原因。禁止另起游戏、绕过锁或把断线当作终局。
